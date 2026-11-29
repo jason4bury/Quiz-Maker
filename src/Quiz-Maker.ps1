@@ -26,7 +26,7 @@ $ErrorActionPreference = 'Stop'
 # The version lives here and in CHANGELOG.md; Build.cmd stops if they disagree.
 # Two-digit minor: 1.00, 1.01 ... 1.10. The release folder is "Quiz Maker v<version>".
 $script:AppName     = 'Quiz Maker'
-$script:AppVersion  = '1.00'
+$script:AppVersion  = '1.01'
 $script:Description = 'PowerShell/WPF tool for writing quizzes, printing question and answer sheets in Word and running a quiz night'
 $script:Copyright   = 'Copyright (c) 2026 Jason Rhodes'
 $script:RepoUrl     = 'https://github.com/jason4bury/Quiz-Maker'
@@ -116,7 +116,7 @@ function Get-AppSetting {
         MakeQuestions = $true; MakeAnswers = $true; MakeTeam = $false; MakeScores = $true
         NewPagePerRound = $true; AnswerLines = $true; ShowPoints = $true; AnswersWithQuestions = $true
         Paper = 'A4'; TextSize = 12
-        NightScreen = ''; NightAnswers = 'Round'; NightScores = $true; NightTimer = 0
+        NightScreen = ''; NightAnswers = 'Round'; NightScores = $true; NightTimer = 0; NightAutoPlay = $true
     }
     if (Test-Path -LiteralPath $script:SettingsPath) {
         try {
@@ -600,7 +600,7 @@ public class Question : Bindable {
     int points = 1, number;
 
     public Question() { id = Store.NewId(); }
-    [OnDeserializing] void Init(StreamingContext c) { points = 1; }
+    [OnDeserializing] void Init(StreamingContext c) { points = 1; soundLength = 15; }
 
     [DataMember(Order = 1)] public string Id { get { return id; } set { id = value; } }
     [DataMember(Order = 2)] public string Text {
@@ -623,6 +623,45 @@ public class Question : Bindable {
         get { return notes; }
         set { if (value == notes) return; notes = string.IsNullOrEmpty(value) ? null : value; Raise("Notes"); }
     }
+    string sound, soundName;
+    double soundStart;
+    int soundLength = 15;
+    /// <summary>A sound clip (in the app's sounds folder), played on quiz night from SoundStart for SoundLength seconds.</summary>
+    [DataMember(Order = 7, EmitDefaultValue = false)] public string Sound {
+        get { return sound; }
+        set { if (value == sound) return; sound = string.IsNullOrEmpty(value) ? null : value; Raise("Sound"); Raise("SoundPath"); Raise("HasSound"); Raise("SoundLabel"); }
+    }
+    /// <summary>The clip's original file name, to show.</summary>
+    [DataMember(Order = 8, EmitDefaultValue = false)] public string SoundName {
+        get { return soundName; }
+        set { if (value == soundName) return; soundName = value; Raise("SoundName"); Raise("SoundLabel"); }
+    }
+    [DataMember(Order = 9, EmitDefaultValue = false)] public double SoundStart {
+        get { return soundStart; }
+        set { double v = Math.Max(0, value); if (v == soundStart) return; soundStart = v; Raise("SoundStart"); Raise("SoundLabel"); }
+    }
+    [DataMember(Order = 10)] public int SoundLength {
+        get { return soundLength; }
+        set { int v = Math.Max(0, Math.Min(600, value)); if (v == soundLength) return; soundLength = v; Raise("SoundLength"); Raise("SoundLabel"); }
+    }
+    public bool HasSound { get { return !string.IsNullOrEmpty(sound); } }
+    public string SoundPath {
+        get {
+            if (string.IsNullOrEmpty(sound) || Store.SoundDir == null) return null;
+            string p = Path.Combine(Store.SoundDir, sound);
+            return File.Exists(p) ? p : null;
+        }
+    }
+    public static string Clock(double seconds) {
+        int s = (int)Math.Round(seconds);
+        return (s / 60) + ":" + (s % 60).ToString("00");
+    }
+    public string SoundLabel {
+        get {
+            if (!HasSound) return "";
+            return (soundName ?? "Sound clip") + ", from " + Clock(soundStart) + (soundLength > 0 ? " for " + soundLength + " seconds" : " to the end");
+        }
+    }
 
     // Shown in the lists, not saved.
     public int Number { get { return number; } set { if (value == number) return; number = value; Raise("Number"); } }
@@ -643,7 +682,7 @@ public class Question : Bindable {
     public string Line {
         get {
             string t = (text ?? "").Trim();
-            if (t.Length == 0) return HasPicture ? "(picture question)" : "(new question)";
+            if (t.Length == 0) return HasPicture ? "(picture question)" : HasSound ? "(sound question)" : "(new question)";
             return Regex.Replace(t, @"\s*\r?\n\s*", "  ");
         }
     }
@@ -654,6 +693,7 @@ public class Question : Bindable {
     public Question Copy() {
         Question q = new Question();
         q.Text = Text; q.Answer = Answer; q.Points = Points; q.Picture = Picture; q.Notes = Notes;
+        q.Sound = Sound; q.SoundName = SoundName; q.SoundStart = SoundStart; q.SoundLength = SoundLength;
         return q;
     }
 }
@@ -687,6 +727,8 @@ public class Round : Bindable {
             string s = n + (n == 1 ? " question" : " questions");
             int p = PictureCount;
             if (p > 0) s += (p == n ? ", all pictures" : ", " + p + (p == 1 ? " picture" : " pictures"));
+            int so = Questions.Count(q => q.HasSound);
+            if (so > 0) s += (so == n ? ", all songs" : ", " + so + (so == 1 ? " song" : " songs"));
             int pts = MaxPoints;
             if (pts != n) s += ", " + pts + " points";
             return s;
@@ -875,7 +917,86 @@ public class Quiz : Bindable {
 public static class Store {
     public static string QuizDir;
     public static string PictureDir;
+    public static string SoundDir;
     static readonly string[] PictureTypes = { ".jpg", ".jpeg", ".png", ".gif", ".bmp" };
+    static readonly string[] SoundTypes = { ".mp3", ".m4a", ".wav", ".wma", ".aac", ".flac" };
+
+    public static bool IsSound(string path) {
+        return SoundTypes.Contains((Path.GetExtension(path) ?? "").ToLowerInvariant());
+    }
+
+    /// <summary>Copies a song or sound into the app's sounds folder (named by its contents, so it's kept once).</summary>
+    public static string AddSound(string sourcePath) {
+        string ext = (Path.GetExtension(sourcePath) ?? "").ToLowerInvariant();
+        if (!IsSound(sourcePath)) throw new InvalidOperationException("Only .mp3, .m4a, .wav, .wma, .aac and .flac sounds can be used.");
+        string hash;
+        using (FileStream fs = File.OpenRead(sourcePath))
+        using (SHA1 sha = SHA1.Create()) hash = BitConverter.ToString(sha.ComputeHash(fs)).Replace("-", "").Substring(0, 20).ToLowerInvariant();
+        Directory.CreateDirectory(SoundDir);
+        string dest = Path.Combine(SoundDir, hash + ext);
+        if (!File.Exists(dest)) File.Copy(sourcePath, dest);
+        return hash + ext;
+    }
+
+    /// <summary>A song's artist and title from its tags (ID3v2.2 to 2.4, then ID3v1), or nulls.</summary>
+    public static string[] SongTags(string path) {
+        string artist = null, title = null;
+        try {
+            using (FileStream fs = File.OpenRead(path)) {
+                byte[] h = new byte[10];
+                if (fs.Read(h, 0, 10) == 10 && h[0] == (byte)'I' && h[1] == (byte)'D' && h[2] == (byte)'3') {
+                    int ver = h[3];
+                    int size = (h[6] << 21) | (h[7] << 14) | (h[8] << 7) | h[9];
+                    byte[] tag = new byte[Math.Min(size, 4 * 1024 * 1024)];
+                    int got = fs.Read(tag, 0, tag.Length);
+                    int pos = 0;
+                    if ((h[5] & 0x40) != 0 && ver >= 3 && got > 4) {   // extended header
+                        int ext = ver == 4 ? ((tag[0] << 21) | (tag[1] << 14) | (tag[2] << 7) | tag[3]) : ((tag[0] << 24) | (tag[1] << 16) | (tag[2] << 8) | tag[3]) + 4;
+                        pos = Math.Max(0, ext);
+                    }
+                    int idLen = ver == 2 ? 3 : 4, hdr = ver == 2 ? 6 : 10;
+                    while (pos + hdr < got && (artist == null || title == null)) {
+                        string id = Encoding.ASCII.GetString(tag, pos, idLen);
+                        if (id[0] == '\0') break;
+                        int fsz = ver == 2 ? (tag[pos + 3] << 16) | (tag[pos + 4] << 8) | tag[pos + 5]
+                                : ver == 4 ? (tag[pos + 4] << 21) | (tag[pos + 5] << 14) | (tag[pos + 6] << 7) | tag[pos + 7]
+                                : (tag[pos + 4] << 24) | (tag[pos + 5] << 16) | (tag[pos + 6] << 8) | tag[pos + 7];
+                        if (fsz <= 0 || pos + hdr + fsz > got) break;
+                        if (id == "TIT2" || id == "TT2") title = Text(tag, pos + hdr, fsz);
+                        else if (id == "TPE1" || id == "TP1") artist = Text(tag, pos + hdr, fsz);
+                        pos += hdr + fsz;
+                    }
+                }
+                if ((artist == null || title == null) && fs.Length > 128) {
+                    byte[] v1 = new byte[128];
+                    fs.Seek(-128, SeekOrigin.End);
+                    if (fs.Read(v1, 0, 128) == 128 && v1[0] == (byte)'T' && v1[1] == (byte)'A' && v1[2] == (byte)'G') {
+                        Encoding latin = Encoding.GetEncoding(28591);
+                        if (title == null) title = latin.GetString(v1, 3, 30).TrimEnd('\0', ' ');
+                        if (artist == null) artist = latin.GetString(v1, 33, 30).TrimEnd('\0', ' ');
+                    }
+                }
+            }
+        } catch { }
+        if (artist != null && artist.Trim().Length == 0) artist = null;
+        if (title != null && title.Trim().Length == 0) title = null;
+        return new[] { artist == null ? null : artist.Trim(), title == null ? null : title.Trim() };
+    }
+
+    static string Text(byte[] b, int at, int len) {
+        if (len < 2) return null;
+        int enc = b[at];
+        Encoding e = enc == 0 ? Encoding.GetEncoding(28591) : enc == 1 ? Encoding.Unicode : enc == 2 ? Encoding.BigEndianUnicode : Encoding.UTF8;
+        int start = at + 1, n = len - 1;
+        if (enc == 1 && n >= 2) {
+            if (b[start] == 0xFE && b[start + 1] == 0xFF) e = Encoding.BigEndianUnicode;
+            if ((b[start] == 0xFF && b[start + 1] == 0xFE) || (b[start] == 0xFE && b[start + 1] == 0xFF)) { start += 2; n -= 2; }
+        }
+        string s = e.GetString(b, start, Math.Max(0, n));
+        int z = s.IndexOf('\0');
+        if (z >= 0) s = s.Substring(0, z);
+        return s.Trim();
+    }
 
     public static string NewId() { return Guid.NewGuid().ToString("N").Substring(0, 12); }
 
@@ -938,7 +1059,9 @@ public static class Store {
     /// <summary>What makes two questions the same: their words (and their picture, if they have one).</summary>
     public static string Key(Question q) {
         string k = Normal(q.Text);
+        if (q.HasSound) k += "|s:" + q.Sound;
         if (q.HasPicture) return k + "|" + q.Picture;
+        if (q.HasSound) return k;
         return k.Length < 4 ? "" : k;
     }
 
@@ -1351,7 +1474,7 @@ public static class Sheets {
             if (r.AllPictures) { PictureGrid(d, r, o, true, false); continue; }
             foreach (Question q in r.Questions) {
                 bool more = q.HasPicture || o.AnswerLines;
-                d.Add(d.Para(d.Run(q.Number + ".", true) + d.Tab() + d.Run(q.Text.Trim()) + Pts(d, q, o), null, null, more, false, 567, 567, 120, 40, null, true));
+                d.Add(d.Para(d.Run(q.Number + ".", true) + d.Tab() + d.Run(q.Text.Trim()) + Pts(d, q, o) + (q.HasSound ? d.Run("   (listen)", false, true, 0, d.Soft) : ""), null, null, more, false, 567, 567, 120, 40, null, true));
                 if (q.HasPicture) d.Add(d.Para(d.Picture(q.PicturePath, 5400, 3400), null, null, o.AnswerLines, false, 567, 0, 40, 40));
                 if (o.AnswerLines) d.Add(d.Para(d.Run("Answer", false, false, 0, d.Soft) + d.Tab(), null, null, false, false, 567, 0, 160, 120, d.LineTab(d.TextWidth)));
             }
@@ -1376,6 +1499,7 @@ public static class Sheets {
                     d.Add(d.Para(d.Run(q.Number + ".", true) + d.Tab() + ans + Pts(d, q, o), null, null, q.Notes != null, false, 567, 567, 60, q.Notes != null ? 0 : 40));
                 }
                 if (q.Notes != null) d.Add(d.Para(d.Run(q.Notes.Trim(), false, true, 0, d.Soft), null, null, false, false, 567, 0, 0, 60));
+                if (q.HasSound) d.Add(d.Para(d.Run("Sound clip: " + q.SoundLabel, false, true, 0, d.Soft), null, null, false, false, 567, 0, 0, 60));
             }
             d.Add(d.Para(d.Run("Round total: " + r.MaxPoints + (r.MaxPoints == 1 ? " point" : " points"), false, true, 0, d.Soft), null, "right", false, false, 0, 0, 120, 0));
         }
@@ -1798,6 +1922,431 @@ public static class Importer {
     }
 }
 
+// ---------------------------------------------------------------------------
+//  Casting quiz night to a Chromecast: a small web server on this PC that the
+//  TV loads (the slide as a picture, plus the sound clips), and a Chromecast
+//  client that tells the TV to open it (through the DashCast receiver app).
+// ---------------------------------------------------------------------------
+public static class CastServer {
+    static System.Net.Sockets.TcpListener listener;
+    static readonly object gate = new object();
+    static byte[] slide = new byte[0];
+    static int version;
+    static string soundJson = "null";
+    public static int Port;
+    public static string Page = "";
+    public static string LastError;
+    public static int Requests;
+
+    public static bool Running { get { return listener != null; } }
+
+    /// <summary>Starts listening on the first free port from 8754. Returns the port.</summary>
+    public static int Start() {
+        if (listener != null) return Port;
+        for (int p = 8754; p < 8800; p++) {
+            try {
+                System.Net.Sockets.TcpListener l = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Any, p);
+                l.Start();
+                listener = l; Port = p;
+                System.Threading.Thread t = new System.Threading.Thread(Loop);
+                t.IsBackground = true; t.Start();
+                return p;
+            } catch (System.Net.Sockets.SocketException) { }
+        }
+        throw new InvalidOperationException("No free network port was found for casting.");
+    }
+
+    public static void Stop() {
+        System.Net.Sockets.TcpListener l = listener;
+        listener = null;
+        if (l != null) try { l.Stop(); } catch { }
+    }
+
+    public static void SetSlide(byte[] jpeg) { lock (gate) { slide = jpeg; version++; } }
+    /// <summary>The clip to play on the TV (json: {"url","start","len","id"}), or "null" for silence.</summary>
+    public static void SetSound(string json) { lock (gate) { soundJson = string.IsNullOrEmpty(json) ? "null" : json; } }
+
+    static void Loop() {
+        while (true) {
+            System.Net.Sockets.TcpListener l = listener;
+            if (l == null) return;
+            System.Net.Sockets.TcpClient c;
+            try { c = l.AcceptTcpClient(); } catch { return; }
+            System.Threading.ThreadPool.QueueUserWorkItem(o => { try { Serve((System.Net.Sockets.TcpClient)o); } catch (Exception e) { LastError = e.Message; } }, c);
+        }
+    }
+
+    static void Serve(System.Net.Sockets.TcpClient c) {
+        using (c) {
+            c.ReceiveTimeout = 10000; c.SendTimeout = 30000;
+            System.Net.Sockets.NetworkStream ns = c.GetStream();
+            // Read the request head.
+            StringBuilder head = new StringBuilder();
+            byte[] one = new byte[1];
+            while (head.Length < 16384) {
+                int n = ns.Read(one, 0, 1);
+                if (n <= 0) return;
+                head.Append((char)one[0]);
+                if (head.Length >= 4 && head.ToString(head.Length - 4, 4) == "\r\n\r\n") break;
+            }
+            string[] lines = head.ToString().Split(new[] { "\r\n" }, StringSplitOptions.None);
+            string[] first = lines[0].Split(' ');
+            if (first.Length < 2) return;
+            string path = Uri.UnescapeDataString(first[1].Split('?')[0]);
+            string range = null;
+            foreach (string h in lines) if (h.StartsWith("Range:", StringComparison.OrdinalIgnoreCase)) range = h.Substring(6).Trim();
+            System.Threading.Interlocked.Increment(ref Requests);
+
+            if (path == "/" || path == "/index.html") { Send(ns, 200, "text/html; charset=utf-8", Encoding.UTF8.GetBytes(Page)); return; }
+            if (path == "/state") {
+                string json;
+                lock (gate) json = "{\"v\":" + version + ",\"sound\":" + soundJson + "}";
+                Send(ns, 200, "application/json", Encoding.UTF8.GetBytes(json)); return;
+            }
+            if (path.StartsWith("/slide")) { byte[] b; lock (gate) b = slide; Send(ns, 200, "image/jpeg", b); return; }
+            if (path.StartsWith("/sound/")) {
+                string name = Path.GetFileName(path.Substring(7));
+                string file = Store.SoundDir == null ? null : Path.Combine(Store.SoundDir, name);
+                if (file == null || !File.Exists(file)) { Send(ns, 404, "text/plain", Encoding.UTF8.GetBytes("not found")); return; }
+                SendFile(ns, file, range); return;
+            }
+            Send(ns, 404, "text/plain", Encoding.UTF8.GetBytes("not found"));
+        }
+    }
+
+    static string Mime(string file) {
+        switch (Path.GetExtension(file).ToLowerInvariant()) {
+            case ".mp3": return "audio/mpeg";
+            case ".m4a": case ".aac": return "audio/mp4";
+            case ".wav": return "audio/wav";
+            case ".flac": return "audio/flac";
+            case ".wma": return "audio/x-ms-wma";
+        }
+        return "application/octet-stream";
+    }
+
+    static void Send(System.Net.Sockets.NetworkStream ns, int code, string type, byte[] body) {
+        string status = code == 200 ? "200 OK" : code == 206 ? "206 Partial Content" : "404 Not Found";
+        string h = "HTTP/1.1 " + status + "\r\nContent-Type: " + type + "\r\nContent-Length: " + body.Length +
+                   "\r\nCache-Control: no-store\r\nAccess-Control-Allow-Origin: *\r\nConnection: close\r\n\r\n";
+        byte[] hb = Encoding.ASCII.GetBytes(h);
+        ns.Write(hb, 0, hb.Length);
+        ns.Write(body, 0, body.Length);
+    }
+
+    static void SendFile(System.Net.Sockets.NetworkStream ns, string file, string range) {
+        using (FileStream fs = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite)) {
+            long len = fs.Length, from = 0, to = len - 1;
+            bool partial = false;
+            if (range != null && range.StartsWith("bytes=")) {
+                string[] p = range.Substring(6).Split(',')[0].Split('-');
+                long a, b;
+                if (p[0].Length > 0 && long.TryParse(p[0], out a)) { from = Math.Min(a, len - 1); partial = true; }
+                if (p.Length > 1 && p[1].Length > 0 && long.TryParse(p[1], out b)) { to = Math.Min(b, len - 1); partial = true; }
+                if (p[0].Length == 0 && p.Length > 1 && long.TryParse(p[1], out b)) { from = Math.Max(0, len - b); to = len - 1; }
+            }
+            long count = to - from + 1;
+            string h = "HTTP/1.1 " + (partial ? "206 Partial Content" : "200 OK") + "\r\nContent-Type: " + Mime(file) +
+                       "\r\nAccept-Ranges: bytes\r\nContent-Length: " + count +
+                       (partial ? "\r\nContent-Range: bytes " + from + "-" + to + "/" + len : "") +
+                       "\r\nAccess-Control-Allow-Origin: *\r\nConnection: close\r\n\r\n";
+            byte[] hb = Encoding.ASCII.GetBytes(h);
+            ns.Write(hb, 0, hb.Length);
+            fs.Seek(from, SeekOrigin.Begin);
+            byte[] buf = new byte[65536];
+            while (count > 0) {
+                int n = fs.Read(buf, 0, (int)Math.Min(buf.Length, count));
+                if (n <= 0) break;
+                ns.Write(buf, 0, n);
+                count -= n;
+            }
+        }
+    }
+
+    /// <summary>This PC's address as the given device would reach it (the one on the same network).</summary>
+    public static string LocalAddressFor(string deviceIp) {
+        System.Net.IPAddress dev;
+        System.Net.IPAddress.TryParse(deviceIp ?? "", out dev);
+        string fallback = null;
+        foreach (System.Net.NetworkInformation.NetworkInterface ni in System.Net.NetworkInformation.NetworkInterface.GetAllNetworkInterfaces()) {
+            if (ni.OperationalStatus != System.Net.NetworkInformation.OperationalStatus.Up) continue;
+            if (ni.NetworkInterfaceType == System.Net.NetworkInformation.NetworkInterfaceType.Loopback) continue;
+            foreach (System.Net.NetworkInformation.UnicastIPAddressInformation ua in ni.GetIPProperties().UnicastAddresses) {
+                if (ua.Address.AddressFamily != System.Net.Sockets.AddressFamily.InterNetwork) continue;
+                // With no match, the one with a gateway (the home network), not a virtual adapter.
+                bool gw = ni.GetIPProperties().GatewayAddresses.Any(g => g.Address.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork && !g.Address.Equals(System.Net.IPAddress.Any));
+                if (fallback == null && gw) fallback = ua.Address.ToString();
+                if (dev == null || ua.IPv4Mask == null) continue;
+                byte[] a = ua.Address.GetAddressBytes(), m = ua.IPv4Mask.GetAddressBytes(), d = dev.GetAddressBytes();
+                bool same = true;
+                for (int i = 0; i < 4; i++) if ((a[i] & m[i]) != (d[i] & m[i])) same = false;
+                if (same) return ua.Address.ToString();
+            }
+        }
+        return fallback ?? "127.0.0.1";
+    }
+}
+
+public class CastDevice {
+    public string Name { get; set; }
+    public string Address { get; set; }
+    public int Port { get; set; }
+    public string Model { get; set; }
+    public override string ToString() { return Name; }
+}
+
+public static class CastClient {
+    public const string DashCastApp = "84912283";
+    public const string DashCastNs = "urn:x-cast:com.madmod.dashcast";
+    const string ConnNs = "urn:x-cast:com.google.cast.tp.connection";
+    const string HeartNs = "urn:x-cast:com.google.cast.tp.heartbeat";
+    const string RecvNs = "urn:x-cast:com.google.cast.receiver";
+
+    static System.Net.Security.SslStream ssl;
+    static System.Net.Sockets.TcpClient tcp;
+    static readonly object writeLock = new object();
+    static int requestId = 1;
+    static string appSession, appTransport;
+    static System.Threading.Timer heart;
+    public static string Status = "";
+
+    public static List<CastDevice> Found;
+    public static bool Searching;
+    /// <summary>Looks for Chromecasts in the background; Found is filled (and Searching cleared) when done.</summary>
+    public static void BeginDiscover(int ms) {
+        Searching = true; Found = null;
+        System.Threading.Thread t = new System.Threading.Thread(() => {
+            List<CastDevice> r;
+            try { r = Discover(ms); } catch { r = new List<CastDevice>(); }
+            Found = r; Searching = false;
+        });
+        t.IsBackground = true; t.Start();
+    }
+
+    // ---- Finding Chromecasts (mDNS, _googlecast._tcp) ----
+    public static List<CastDevice> Discover(int ms) {
+        Dictionary<string, CastDevice> found = new Dictionary<string, CastDevice>();
+        Dictionary<string, string> hostIp = new Dictionary<string, string>();
+        Dictionary<string, string> instHost = new Dictionary<string, string>();
+        Dictionary<string, int> instPort = new Dictionary<string, int>();
+        Dictionary<string, Dictionary<string, string>> instTxt = new Dictionary<string, Dictionary<string, string>>();
+        List<System.Net.Sockets.UdpClient> sockets = new List<System.Net.Sockets.UdpClient>();
+        // One query from each network the PC is on.
+        foreach (System.Net.NetworkInformation.NetworkInterface ni in System.Net.NetworkInformation.NetworkInterface.GetAllNetworkInterfaces()) {
+            if (ni.OperationalStatus != System.Net.NetworkInformation.OperationalStatus.Up || ni.NetworkInterfaceType == System.Net.NetworkInformation.NetworkInterfaceType.Loopback) continue;
+            foreach (System.Net.NetworkInformation.UnicastIPAddressInformation ua in ni.GetIPProperties().UnicastAddresses) {
+                if (ua.Address.AddressFamily != System.Net.Sockets.AddressFamily.InterNetwork) continue;
+                try {
+                    System.Net.Sockets.UdpClient u = new System.Net.Sockets.UdpClient(new System.Net.IPEndPoint(ua.Address, 0));
+                    u.Client.ReceiveTimeout = 200;
+                    byte[] q = Query("_googlecast._tcp.local");
+                    u.Send(q, q.Length, new System.Net.IPEndPoint(System.Net.IPAddress.Parse("224.0.0.251"), 5353));
+                    sockets.Add(u);
+                } catch { }
+            }
+        }
+        DateTime end = DateTime.Now.AddMilliseconds(ms);
+        while (DateTime.Now < end && sockets.Count > 0) {
+            foreach (System.Net.Sockets.UdpClient u in sockets) {
+                try {
+                    if (u.Available == 0) continue;
+                    System.Net.IPEndPoint from = new System.Net.IPEndPoint(System.Net.IPAddress.Any, 0);
+                    byte[] b = u.Receive(ref from);
+                    Parse(b, from.Address.ToString(), hostIp, instHost, instPort, instTxt);
+                } catch { }
+            }
+            System.Threading.Thread.Sleep(30);
+        }
+        foreach (System.Net.Sockets.UdpClient u in sockets) try { u.Close(); } catch { }
+        foreach (KeyValuePair<string, string> kv in instHost) {
+            string inst = kv.Key, ip;
+            if (!hostIp.TryGetValue(kv.Value.ToLowerInvariant(), out ip)) { if (!hostIp.TryGetValue("from:" + inst, out ip)) continue; }
+            Dictionary<string, string> t;
+            instTxt.TryGetValue(inst, out t);
+            string fn = t != null && t.ContainsKey("fn") ? t["fn"] : inst.Split('.')[0];
+            string md = t != null && t.ContainsKey("md") ? t["md"] : "";
+            int port = instPort.ContainsKey(inst) ? instPort[inst] : 8009;
+            if (!found.ContainsKey(ip + ":" + port)) found[ip + ":" + port] = new CastDevice { Name = fn, Address = ip, Port = port, Model = md };
+        }
+        return found.Values.OrderBy(d => d.Name).ToList();
+    }
+
+    static byte[] Query(string name) {
+        List<byte> b = new List<byte> { 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0 };
+        foreach (string part in name.Split('.')) { b.Add((byte)part.Length); b.AddRange(Encoding.ASCII.GetBytes(part)); }
+        b.Add(0); b.Add(0); b.Add(12); b.Add(0); b.Add(1);   // PTR, IN
+        return b.ToArray();
+    }
+
+    static string ReadName(byte[] b, ref int pos) {
+        StringBuilder s = new StringBuilder();
+        int p = pos; bool jumped = false; int guard = 0;
+        while (p < b.Length && guard++ < 64) {
+            int len = b[p];
+            if (len == 0) { p++; break; }
+            if ((len & 0xC0) == 0xC0) {
+                int ptr = ((len & 0x3F) << 8) | b[p + 1];
+                if (!jumped) pos = p + 2;
+                jumped = true; p = ptr; continue;
+            }
+            if (s.Length > 0) s.Append('.');
+            s.Append(Encoding.UTF8.GetString(b, p + 1, len));
+            p += len + 1;
+        }
+        if (!jumped) pos = p;
+        return s.ToString();
+    }
+
+    static void Parse(byte[] b, string fromIp, Dictionary<string, string> hostIp, Dictionary<string, string> instHost,
+                      Dictionary<string, int> instPort, Dictionary<string, Dictionary<string, string>> instTxt) {
+        if (b.Length < 12) return;
+        int qd = (b[4] << 8) | b[5], an = (b[6] << 8) | b[7], ns = (b[8] << 8) | b[9], ar = (b[10] << 8) | b[11];
+        int pos = 12;
+        for (int i = 0; i < qd; i++) { ReadName(b, ref pos); pos += 4; }
+        for (int i = 0; i < an + ns + ar && pos < b.Length; i++) {
+            string name = ReadName(b, ref pos);
+            if (pos + 10 > b.Length) return;
+            int type = (b[pos] << 8) | b[pos + 1];
+            int rdlen = (b[pos + 8] << 8) | b[pos + 9];
+            int rd = pos + 10;
+            if (rd + rdlen > b.Length) return;
+            if (type == 12) {          // PTR: service -> instance
+                int p2 = rd; string inst = ReadName(b, ref p2);
+                if (name.ToLowerInvariant().StartsWith("_googlecast") && !instHost.ContainsKey(inst)) { instHost[inst] = ""; hostIp["from:" + inst] = fromIp; }
+            } else if (type == 33) {   // SRV
+                int p2 = rd + 6; string target = ReadName(b, ref p2);
+                instHost[name] = target; instPort[name] = (b[rd + 4] << 8) | b[rd + 5];
+                if (!hostIp.ContainsKey("from:" + name)) hostIp["from:" + name] = fromIp;
+            } else if (type == 16) {   // TXT
+                Dictionary<string, string> t = new Dictionary<string, string>();
+                int p2 = rd;
+                while (p2 < rd + rdlen) {
+                    int l = b[p2];
+                    string kv = Encoding.UTF8.GetString(b, p2 + 1, Math.Min(l, rd + rdlen - p2 - 1));
+                    int eq = kv.IndexOf('=');
+                    if (eq > 0) t[kv.Substring(0, eq)] = kv.Substring(eq + 1);
+                    p2 += l + 1;
+                }
+                instTxt[name] = t;
+            } else if (type == 1 && rdlen == 4) {   // A
+                hostIp[name.ToLowerInvariant()] = b[rd] + "." + b[rd + 1] + "." + b[rd + 2] + "." + b[rd + 3];
+            }
+            pos = rd + rdlen;
+        }
+    }
+
+    // ---- The Cast channel (TLS on port 8009, length-prefixed protobuf CastMessage) ----
+    static void Varint(List<byte> o, ulong v) { while (v >= 0x80) { o.Add((byte)(v | 0x80)); v >>= 7; } o.Add((byte)v); }
+    static void Field(List<byte> o, int no, string s) { byte[] b = Encoding.UTF8.GetBytes(s); Varint(o, (ulong)((no << 3) | 2)); Varint(o, (ulong)b.Length); o.AddRange(b); }
+
+    static void Send(string source, string dest, string ns, string json) {
+        List<byte> m = new List<byte>();
+        Varint(m, (1 << 3) | 0); Varint(m, 0);          // protocol_version CASTV2_1_0
+        Field(m, 2, source); Field(m, 3, dest); Field(m, 4, ns);
+        Varint(m, (5 << 3) | 0); Varint(m, 0);          // payload_type STRING
+        Field(m, 6, json);
+        byte[] body = m.ToArray();
+        byte[] len = { (byte)(body.Length >> 24), (byte)(body.Length >> 16), (byte)(body.Length >> 8), (byte)body.Length };
+        lock (writeLock) { ssl.Write(len); ssl.Write(body); ssl.Flush(); }
+    }
+
+    static bool ReadExact(byte[] buf, int n) {
+        int got = 0;
+        while (got < n) { int r = ssl.Read(buf, got, n - got); if (r <= 0) return false; got += r; }
+        return true;
+    }
+
+    /// <summary>Reads one message: (namespace, source, payload json), or null when the connection ended.</summary>
+    static string[] Read() {
+        byte[] lb = new byte[4];
+        if (!ReadExact(lb, 4)) return null;
+        int len = (lb[0] << 24) | (lb[1] << 16) | (lb[2] << 8) | lb[3];
+        if (len <= 0 || len > 1 << 20) return null;
+        byte[] b = new byte[len];
+        if (!ReadExact(b, len)) return null;
+        string src = "", ns = "", payload = "";
+        int p = 0;
+        while (p < b.Length) {
+            ulong key = 0; int shift = 0;
+            while (true) { byte x = b[p++]; key |= (ulong)(x & 0x7F) << shift; if ((x & 0x80) == 0) break; shift += 7; }
+            int no = (int)(key >> 3), wt = (int)(key & 7);
+            if (wt == 0) { while ((b[p++] & 0x80) != 0) { } continue; }
+            if (wt != 2) break;
+            ulong l = 0; shift = 0;
+            while (true) { byte x = b[p++]; l |= (ulong)(x & 0x7F) << shift; if ((x & 0x80) == 0) break; shift += 7; }
+            string s = Encoding.UTF8.GetString(b, p, (int)l);
+            p += (int)l;
+            if (no == 2) src = s; else if (no == 4) ns = s; else if (no == 6) payload = s;
+        }
+        return new[] { ns, src, payload };
+    }
+
+    /// <summary>Opens the URL on the Chromecast (full screen, through DashCast). Throws with a plain message on failure.</summary>
+    public static void Cast(string ip, int port, string url) {
+        Close();
+        Status = "Connecting";
+        tcp = new System.Net.Sockets.TcpClient();
+        IAsyncResult ar = tcp.BeginConnect(ip, port, null, null);
+        if (!ar.AsyncWaitHandle.WaitOne(5000)) { Close(); throw new InvalidOperationException("The Chromecast at " + ip + " didn't answer."); }
+        tcp.EndConnect(ar);
+        ssl = new System.Net.Security.SslStream(tcp.GetStream(), false, (s, c, ch, e) => true);
+        ssl.AuthenticateAsClient(ip);
+        ssl.ReadTimeout = 10000;
+        Send("sender-0", "receiver-0", ConnNs, "{\"type\":\"CONNECT\"}");
+        Send("sender-0", "receiver-0", RecvNs, "{\"type\":\"LAUNCH\",\"appId\":\"" + DashCastApp + "\",\"requestId\":" + (requestId++) + "}");
+        // Wait for the receiver to say the app is running, and get its transport id.
+        DateTime end = DateTime.Now.AddSeconds(20);
+        appTransport = null;
+        while (DateTime.Now < end && appTransport == null) {
+            string[] m = Read();
+            if (m == null) break;
+            if (m[0] == HeartNs && m[2].Contains("\"PING\"")) { Send("sender-0", "receiver-0", HeartNs, "{\"type\":\"PONG\"}"); continue; }
+            if (m[0] != RecvNs) continue;
+            if (m[2].Contains("LAUNCH_ERROR")) { Close(); throw new InvalidOperationException("The Chromecast wouldn't start the page viewer (DashCast): " + m[2]); }
+            Match app = Regex.Match(m[2], "\\{[^{}]*\"appId\"\\s*:\\s*\"" + DashCastApp + "\"[^{}]*\\}");
+            if (!app.Success) continue;
+            Match t = Regex.Match(app.Value, "\"transportId\"\\s*:\\s*\"([^\"]+)\"");
+            Match sid = Regex.Match(app.Value, "\"sessionId\"\\s*:\\s*\"([^\"]+)\"");
+            if (t.Success) { appTransport = t.Groups[1].Value; appSession = sid.Success ? sid.Groups[1].Value : null; }
+        }
+        if (appTransport == null) { Close(); throw new InvalidOperationException("The Chromecast didn't start the page viewer in time."); }
+        Send("sender-0", appTransport, ConnNs, "{\"type\":\"CONNECT\"}");
+        Send("sender-0", appTransport, DashCastNs, "{\"url\":\"" + url.Replace("\"", "") + "\",\"force\":true,\"reload\":false,\"reload_time\":0}");
+        Status = "Casting";
+        // Keep the connection alive (answer pings, send our own) until Close().
+        ssl.ReadTimeout = System.Threading.Timeout.Infinite;
+        System.Threading.Thread rt = new System.Threading.Thread(() => {
+            try {
+                while (ssl != null) {
+                    string[] m = Read();
+                    if (m == null) break;
+                    if (m[0] == HeartNs && m[2].Contains("\"PING\"")) Send("sender-0", "receiver-0", HeartNs, "{\"type\":\"PONG\"}");
+                }
+            } catch { }
+            Status = "Disconnected";
+        });
+        rt.IsBackground = true; rt.Start();
+        heart = new System.Threading.Timer(o => { try { Send("sender-0", "receiver-0", HeartNs, "{\"type\":\"PING\"}"); } catch { } }, null, 5000, 5000);
+    }
+
+    /// <summary>Stops the page on the TV (back to its usual screen) and closes the connection.</summary>
+    public static void StopCasting() {
+        try {
+            if (ssl != null && appSession != null)
+                Send("sender-0", "receiver-0", RecvNs, "{\"type\":\"STOP\",\"sessionId\":\"" + appSession + "\",\"requestId\":" + (requestId++) + "}");
+        } catch { }
+        Close();
+    }
+
+    public static void Close() {
+        if (heart != null) { heart.Dispose(); heart = null; }
+        System.Net.Security.SslStream s = ssl; ssl = null;
+        if (s != null) try { s.Close(); } catch { }
+        if (tcp != null) try { tcp.Close(); } catch { }
+        tcp = null;
+        Status = "";
+    }
+}
 }
 '@
 }
@@ -1808,6 +2357,7 @@ $script:PictureDir = Join-Path $script:DataDir 'pictures'
 foreach ($d in $script:QuizDir, $script:PictureDir) { if (-not (Test-Path -LiteralPath $d)) { New-Item -ItemType Directory -Path $d -Force | Out-Null } }
 [QuizMakerCore.Store]::QuizDir = $script:QuizDir
 [QuizMakerCore.Store]::PictureDir = $script:PictureDir
+[QuizMakerCore.Store]::SoundDir = Join-Path $script:DataDir 'sounds'
 
 # ---------------------------------------------------------------------------
 #  Help
@@ -1828,8 +2378,11 @@ Add question adds one to the round you picked, after the question you picked. Ty
 - Shuffle mixes up the order of the round you picked.
 - Delete (or the Delete key) takes a question out. Undo in the status bar puts it back.
 
-PICTURE QUESTIONS
-Choose picture... adds a picture to a question (.jpg, .png, .gif or .bmp). You can also drag a picture file onto the picture box, or copy a picture and press Paste picture. A round where every question has a picture is a picture round: its pictures are printed two to a row, each with its number and a line to write on. Pictures are copied into Quiz Maker's own folder, so moving or deleting the original later doesn't matter.
+MUSIC QUESTIONS
+Choose sound... adds a song or sound to a question (.mp3, .m4a, .wav, .wma, .aac or .flac), or drag one onto the sound box. Start at is how far into the song the clip begins (such as 1:05, for the chorus) and Play for is how many seconds it plays (0 plays to the end); it fades out at the end. The play and stop buttons let you hear it. On quiz night the clip plays when its question comes up, and P plays it again.
+Music round... makes a whole round from a folder of songs: one question per song, a clip of each from the same point for the same number of seconds, and each song's artist and title (from its tags, or else its file name) as the answer. New quiz..., then Music quiz, makes a whole quiz the same way, a round for each folder of songs. Songs are copied into Quiz Maker's own folder, so the quiz still plays if the originals move.
+
+PICTURE QUESTIONSChoose picture... adds a picture to a question (.jpg, .png, .gif or .bmp). You can also drag a picture file onto the picture box, or copy a picture and press Paste picture. A round where every question has a picture is a picture round: its pictures are printed two to a row, each with its number and a line to write on. Pictures are copied into Quiz Maker's own folder, so moving or deleting the original later doesn't matter.
 Picture round... makes a whole round from a folder of pictures: one question per picture, with the picture's file name as its answer (Beagle.jpg gives Beagle), all asking the same question (What is this? unless you change it). The order is mixed up unless you untick it. Check the answers afterwards: a file name like chestercathedral.jpg needs a tidy-up.
 New quiz..., then Picture quiz, makes a whole quiz the same way. Pick a folder: each folder of pictures inside it becomes a round, named after that folder, and pictures loose in the folder itself make a round called Pictures. The quiz is named after the folder unless you change it.
 
@@ -1855,6 +2408,8 @@ Quiz night shows the quiz full screen on the TV or second screen: the title, eac
 - Next: Right arrow, Space, Page Down or a click. Back: Left arrow or Page Up. A presentation clicker works too.
 - S: enter the scores. B: blank the screen (press again to bring it back). Home: the start. Esc: finish.
 - With two screens, a control window on your own screen shows each question's answer and notes, the list of slides (click one to jump to it) and the buttons.
+- P: play the question's sound clip again (clips play by themselves when their question comes up, unless you untick that).
+- Chromecast (or a TV with Chromecast built in): pick it under Show it on. Quiz Maker finds the ones on your network; if yours isn't listed, type its address (in the Google Home app: the device, Settings, Device information) and press Add. The TV shows the quiz and plays the sound clips, and you run it from the control window on this PC (the keys work there too). The first time, Windows may ask whether PowerShell may use the network: allow it on private networks, or the TV can't load the quiz. Finish (or Esc) puts the TV back to its usual screen.
 
 SCORES
 Scores... (or S on quiz night) is a table of teams and rounds. Type each team's score for each round (halves are fine: 4.5). Add team adds one. Scores are saved with the quiz, shown on quiz night and filled in on the score sheet.
@@ -1997,7 +2552,7 @@ STYLES
             </StackPanel>
           </Grid>
           <WrapPanel DockPanel.Dock="Bottom" Margin="0,8,0,0">
-            <Button x:Name="BtnNew" Content="New quiz..." Style="{StaticResource Small}" Margin="0,0,6,6" ToolTip="A normal quiz, or a picture quiz made from a folder of pictures"/>
+            <Button x:Name="BtnNew" Content="New quiz..." Style="{StaticResource Small}" Margin="0,0,6,6" ToolTip="A normal quiz, or a picture or music quiz made from a folder of pictures or songs"/>
             <Button x:Name="BtnImport" Content="Import..." Style="{StaticResource Small}" Margin="0,0,6,6" ToolTip="Read quizzes you typed in Word (.docx or .doc)"/>
             <Button x:Name="BtnCopy" Content="Copy" Style="{StaticResource Small}" Margin="0,0,6,6" ToolTip="A copy of this quiz (for next time's quiz in the same shape)"/>
             <Button x:Name="BtnDelete" Content="Delete quiz" Style="{StaticResource Small}" Margin="0,0,0,6" ToolTip="Send this quiz to the Recycle Bin"/>
@@ -2051,6 +2606,7 @@ STYLES
             <WrapPanel DockPanel.Dock="Bottom" Margin="0,8,0,0">
               <Button x:Name="BtnAddRound" Content="Add round" Style="{StaticResource Small}" Margin="0,0,6,6"/>
               <Button x:Name="BtnPicRound" Content="Picture round..." Style="{StaticResource Small}" Margin="0,0,6,6" ToolTip="Make a round from a folder of pictures: one question per picture, its file name as the answer"/>
+              <Button x:Name="BtnMusicRound" Content="Music round..." Style="{StaticResource Small}" Margin="0,0,6,6" ToolTip="Make a round from a folder of songs: one question per song, a clip of it played on quiz night, its artist and title as the answer"/>
               <Button x:Name="BtnRoundUp" Content="&#xE74A;" Style="{StaticResource Icon}" Margin="0,0,4,6" ToolTip="Move the round up"/>
               <Button x:Name="BtnRoundDown" Content="&#xE74B;" Style="{StaticResource Icon}" Margin="0,0,4,6" ToolTip="Move the round down"/>
               <Button x:Name="BtnDelRound" Content="&#xE74D;" Style="{StaticResource Icon}" Margin="0,0,4,6" ToolTip="Delete the round"/>
@@ -2097,7 +2653,10 @@ STYLES
                         <TextBlock.Style><Style TargetType="TextBlock"><Setter Property="Visibility" Value="Collapsed"/>
                           <Style.Triggers><DataTrigger Binding="{Binding HasPicture}" Value="True"><Setter Property="Visibility" Value="Visible"/></DataTrigger></Style.Triggers></Style></TextBlock.Style>
                       </TextBlock>
-                      <TextBlock Text="{Binding PointsLabel}" Foreground="{Soft}" FontSize="12"/>
+                      <TextBlock Text="&#xE8D6;" FontFamily="Segoe MDL2 Assets" Foreground="{Soft}" Margin="0,2,6,0" ToolTip="Has a sound clip">
+                        <TextBlock.Style><Style TargetType="TextBlock"><Setter Property="Visibility" Value="Collapsed"/>
+                          <Style.Triggers><DataTrigger Binding="{Binding HasSound}" Value="True"><Setter Property="Visibility" Value="Visible"/></DataTrigger></Style.Triggers></Style></TextBlock.Style>
+                      </TextBlock>                      <TextBlock Text="{Binding PointsLabel}" Foreground="{Soft}" FontSize="12"/>
                     </StackPanel>
                     <StackPanel>
                       <TextBlock Text="{Binding Line}" TextTrimming="CharacterEllipsis"/>
@@ -2151,6 +2710,26 @@ STYLES
                 <Button x:Name="BtnPic" Content="Choose picture..." Style="{StaticResource Small}" Margin="0,0,6,6"/>
                 <Button x:Name="BtnPaste" Content="Paste picture" Style="{StaticResource Small}" Margin="0,0,6,6" ToolTip="Use a picture you copied (Ctrl + C) in another app or a web browser"/>
                 <Button x:Name="BtnNoPic" Content="Remove picture" Style="{StaticResource Small}" Margin="0,0,0,6"/>
+              </WrapPanel>
+              <TextBlock Text="Sound clip (optional)" Style="{StaticResource Label}"/>
+              <Border Background="{Band}" BorderBrush="{Line}" BorderThickness="1" CornerRadius="6" Padding="12,10" AllowDrop="True" x:Name="SoundDrop">
+                <StackPanel>
+                  <TextBlock x:Name="TxtSound" Foreground="{Soft}" TextWrapping="Wrap"/>
+                  <Grid x:Name="PanelClip" Margin="0,10,0,0">
+                    <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="70"/><ColumnDefinition Width="16"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="60"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                    <TextBlock Text="Start at" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                    <TextBox x:Name="TxtClipStart" Grid.Column="1" Height="30" TextAlignment="Center" ToolTip="Minutes and seconds into the song, such as 1:05 (0:00 is the start)"/>
+                    <TextBlock Grid.Column="3" Text="Play for" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                    <TextBox x:Name="TxtClipLen" Grid.Column="4" Height="30" TextAlignment="Center" MaxLength="3" Text="{Binding SoundLength, UpdateSourceTrigger=PropertyChanged}" ToolTip="Seconds (0 plays to the end)"/>
+                    <TextBlock Grid.Column="5" Text="seconds" VerticalAlignment="Center" Margin="8,0,0,0"/>
+                  </Grid>
+                </StackPanel>
+              </Border>
+              <WrapPanel Margin="0,8,0,0">
+                <Button x:Name="BtnSound" Content="Choose sound..." Style="{StaticResource Small}" Margin="0,0,6,6" ToolTip="A song or sound to play with this question on quiz night (.mp3, .m4a, .wav, .wma, .aac, .flac)"/>
+                <Button x:Name="BtnPlayClip" Content="&#xE768;" Style="{StaticResource Icon}" Margin="0,0,4,6" ToolTip="Play the clip"/>
+                <Button x:Name="BtnStopClip" Content="&#xE71A;" Style="{StaticResource Icon}" Margin="0,0,6,6" ToolTip="Stop"/>
+                <Button x:Name="BtnNoSound" Content="Remove sound" Style="{StaticResource Small}" Margin="0,0,0,6"/>
               </WrapPanel>
             </StackPanel>
           </ScrollViewer>
@@ -2228,6 +2807,7 @@ function Show-Round([QuizMakerCore.Round]$Round) {
 
 function Show-Question([QuizMakerCore.Question]$Question) {
     $ui = $script:UI
+    if (-not $script:Night) { Stop-Clip }
     if (-not $Question) {
         $ui.PanelQuestion.Visibility = 'Collapsed'; $ui.TxtPickQuestion.Visibility = 'Visible'
         $ui.TxtPickQuestion.Text = if (Get-SelectedRound) { 'Pick a question, or press Add question.' } else { '' }
@@ -2240,8 +2820,94 @@ function Show-Question([QuizMakerCore.Question]$Question) {
     $r = Get-SelectedRound
     $ui.TxtQNo.Text = if ($r) { "Round $($r.Number), question $($Question.Number)" } else { "Question $($Question.Number)" }
     Show-Picture
+    Show-Sound
     Update-Buttons
 }
+
+#region SOUND
+# ---------------------------------------------------------------------------
+#  Sound clips: one player, used by the question editor and quiz night
+# ---------------------------------------------------------------------------
+$script:Player = $null
+$script:ClipTimer = New-Object Windows.Threading.DispatcherTimer
+$script:ClipTimer.Add_Tick({
+    # Time's up: fade out over a second, then stop.
+    $p = $script:Player
+    if (-not $p) { $this.Stop(); return }
+    if ($this.Interval.TotalMilliseconds -gt 200) { $this.Interval = [TimeSpan]::FromMilliseconds(100) }
+    $p.Volume = [Math]::Max([double]0, [double]$p.Volume - 0.1)
+    if ($p.Volume -le 0.01) { Stop-Clip }
+})
+
+function Start-Clip($Question) {
+    <# Plays a question's clip from its start for its length. $false if it has none (or the file is gone). #>
+    Stop-Clip
+    if (-not $Question -or -not $Question.HasSound) { return $false }
+    $path = $Question.SoundPath
+    if (-not $path) { Set-Status "The sound file for this question is missing from $([QuizMakerCore.Store]::SoundDir). Choose it again." 'Warn'; return $false }
+    $script:ClipStart = [double]$Question.SoundStart
+    $script:ClipLen = [int]$Question.SoundLength
+    $p = New-Object Windows.Media.MediaPlayer
+    $script:Player = $p
+    $p.Add_MediaOpened({
+        if ($this -ne $script:Player) { return }
+        $this.Position = [TimeSpan]::FromSeconds($script:ClipStart)
+        $this.Volume = 1.0
+        $this.Play()
+        if ($script:ClipLen -gt 0) { $script:ClipTimer.Interval = [TimeSpan]::FromSeconds($script:ClipLen); $script:ClipTimer.Start() }
+    })
+    $p.Add_MediaFailed({ param($s, $e) Write-AppLog "Sound clip couldn't play: $($e.ErrorException.Message)"; Set-Status "That sound couldn't be played: $($e.ErrorException.Message)" 'Warn' })
+    $p.Add_MediaEnded({ Stop-Clip })
+    $p.Open([Uri]$path)
+    return $true
+}
+
+function Stop-Clip {
+    $script:ClipTimer.Stop()
+    $p = $script:Player
+    $script:Player = $null
+    if ($p) { try { $p.Stop(); $p.Close() } catch { Write-Verbose 'player already closed' } }
+}
+
+function ConvertFrom-Clock([string]$Text) {
+    <# "1:05" or "65" (seconds) to seconds; $null if it isn't either. #>
+    $t = $Text.Trim()
+    if (-not $t) { return 0.0 }
+    if ($t -match '^(\d{1,3}):(\d{1,2})$') { return [double]([int]$Matches[1] * 60 + [int]$Matches[2]) }
+    if ($t -match '^\d{1,4}$') { return [double]$t }
+    return $null
+}
+
+function Show-Sound {
+    $ui = $script:UI
+    $q = Get-SelectedQuestion
+    $has = [bool]($q -and $q.HasSound)
+    $ui.TxtSound.Text = if ($has) { [string][char]0x266A + '  ' + $q.SoundName } else { 'No sound clip. Drag a song here, or press Choose sound...' }
+    $ui.TxtSound.Foreground = Get-Brush $(if ($has) { 'Ink' } else { 'Soft' })
+    $ui.PanelClip.Visibility = if ($has) { 'Visible' } else { 'Collapsed' }
+    foreach ($b in 'BtnPlayClip', 'BtnStopClip', 'BtnNoSound') { $ui[$b].IsEnabled = $has }
+    $script:SettingClip = $true
+    $ui.TxtClipStart.Text = if ($has) { [QuizMakerCore.Question]::Clock($q.SoundStart) } else { '' }
+    $script:SettingClip = $false
+}
+
+function Set-QuestionSound([string]$Path) {
+    $q = Get-SelectedQuestion
+    if (-not $q) { return }
+    if (-not [QuizMakerCore.Store]::IsSound($Path)) { Set-Status 'Only .mp3, .m4a, .wav, .wma, .aac and .flac sounds can be used.' 'Warn'; return }
+    $q.Sound = [QuizMakerCore.Store]::AddSound($Path)
+    $q.SoundName = [IO.Path]::GetFileName($Path)
+    Show-Sound
+    Set-Status 'Sound clip added. Set where it starts and how long it plays, and press Play to hear it.'
+}
+
+function Select-QuestionSound {
+    $dlg = New-Object Microsoft.Win32.OpenFileDialog
+    $dlg.Title = 'Choose a song or sound for this question'
+    $dlg.Filter = 'Sounds (*.mp3, *.m4a, *.wav, *.wma, *.aac, *.flac)|*.mp3;*.m4a;*.wav;*.wma;*.aac;*.flac'
+    if ($dlg.ShowDialog($script:Window)) { Set-QuestionSound $dlg.FileName }
+}
+#endregion SOUND
 
 function Show-Picture {
     $ui = $script:UI
@@ -2297,13 +2963,13 @@ function New-Quiz {
 }
 
 function Show-NewQuizMenu {
-    <# New quiz: a normal one, or a picture quiz from a folder of pictures. #>
+    <# New quiz: a normal one, a picture quiz from a folder of pictures or a music quiz from a folder of songs. #>
     $menu = New-Object Windows.Controls.ContextMenu
     $menu.Resources = $script:Window.Resources
-    foreach ($pair in @(@('Normal quiz', 'Normal'), @('Picture quiz (from a folder of pictures)...', 'Picture'))) {
+    foreach ($pair in @(@('Normal quiz', 'Normal'), @('Picture quiz (from a folder of pictures)...', 'Picture'), @('Music quiz (from a folder of songs)...', 'Music'))) {
         $mi = New-Object Windows.Controls.MenuItem
         $mi.Header = $pair[0]; $mi.Tag = $pair[1]
-        $mi.Add_Click({ if ($this.Tag -eq 'Picture') { Invoke-Safely { Add-PictureQuiz } } else { Invoke-Safely { New-Quiz } } })
+        $mi.Add_Click({ $k = $this.Tag; if ($k -eq 'Normal') { Invoke-Safely { New-Quiz } } else { Invoke-Safely { Add-PictureQuiz -Kind $k } } })
         [void]$menu.Items.Add($mi)
     }
     $menu.PlacementTarget = $script:UI.BtnNew
@@ -2385,17 +3051,28 @@ function Select-PictureFolder([string]$Text) {
     return $dlg.SelectedPath
 }
 
-function Get-FolderPictures([string]$Folder) {
-    return @(Get-ChildItem -LiteralPath $Folder -File -ErrorAction SilentlyContinue | Where-Object { [QuizMakerCore.Store]::IsPicture($_.Name) } | Sort-Object Name)
+function Get-FolderPictures([string]$Folder, [string]$Kind = 'Picture') {
+    <# The pictures (or, for Music, the songs) in a folder, A to Z. #>
+    $files = @(Get-ChildItem -LiteralPath $Folder -File -ErrorAction SilentlyContinue | Sort-Object Name)
+    if ($Kind -eq 'Music') { return @($files | Where-Object { [QuizMakerCore.Store]::IsSound($_.Name) }) }
+    return @($files | Where-Object { [QuizMakerCore.Store]::IsPicture($_.Name) })
+}
+
+function Get-SongAnswer([IO.FileInfo]$File) {
+    <# "Artist - Title" from a song's tags, or its file name when it has none. #>
+    $t = [QuizMakerCore.Store]::SongTags($File.FullName)
+    if ($t[0] -and $t[1]) { return "$($t[0]) - $($t[1])" }
+    if ($t[1]) { return $t[1] }
+    return (ConvertTo-AnswerName $File.Name)
 }
 
 function Show-PictureOptions {
-    <# Asks for the name, the question for every picture, answers from file names, and mixing up.
-       Returns a hashtable, or $null when cancelled. #>
-    param([string]$Title, [string]$Head, [string]$NameLabel, [string]$Name, [string]$Note, $Examples, [string]$GoText)
+    <# Asks for the name, the question for every picture (or song), the answers, mixing up, and for music
+       where each clip starts and how long it plays. Returns a hashtable, or $null when cancelled. #>
+    param([string]$Title, [string]$Head, [string]$NameLabel, [string]$Name, [string]$Note, $Examples, [string]$GoText, [string]$Kind = 'Picture')
     $x = @'
 <Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        SizeToContent="Height" Width="540" ResizeMode="NoResize" ShowInTaskbar="False" WindowStartupLocation="CenterOwner"
+        SizeToContent="Height" Width="560" ResizeMode="NoResize" ShowInTaskbar="False" WindowStartupLocation="CenterOwner"
         FontFamily="Segoe UI" FontSize="14" Background="{Card}" Foreground="{Ink}">
   <Window.Resources>
 STYLES
@@ -2405,9 +3082,16 @@ STYLES
     <TextBlock x:Name="PrNote" Foreground="{Soft}" FontSize="12" TextWrapping="Wrap" Margin="0,6,0,0"/>
     <TextBlock x:Name="PrNameLabel" Style="{StaticResource Label}" Margin="0,14,0,4"/>
     <TextBox x:Name="PrName" Height="32"/>
-    <TextBlock Text="The question for every picture (can be left empty)" Style="{StaticResource Label}"/>
+    <TextBlock x:Name="PrQuestionLabel" Style="{StaticResource Label}"/>
     <TextBox x:Name="PrQuestion" Height="32"/>
-    <CheckBox x:Name="PrAnswers" Content="Use each picture's file name as its answer" IsChecked="True" Margin="0,14,0,0"/>
+    <StackPanel x:Name="PrClip" Orientation="Horizontal" Margin="0,14,0,0">
+      <TextBlock Text="Play each song from" VerticalAlignment="Center" Margin="0,0,8,0"/>
+      <TextBox x:Name="PrStart" Width="64" Height="30" TextAlignment="Center" Text="0:00" ToolTip="Minutes and seconds into each song, such as 0:30"/>
+      <TextBlock Text="for" VerticalAlignment="Center" Margin="8,0,8,0"/>
+      <TextBox x:Name="PrLength" Width="54" Height="30" TextAlignment="Center" Text="15" MaxLength="3"/>
+      <TextBlock Text="seconds" VerticalAlignment="Center" Margin="8,0,0,0"/>
+    </StackPanel>
+    <CheckBox x:Name="PrAnswers" IsChecked="True" Margin="0,14,0,0"/>
     <TextBlock x:Name="PrExample" Foreground="{Soft}" FontSize="12" TextWrapping="Wrap" Margin="28,4,0,0"/>
     <CheckBox x:Name="PrShuffle" Content="Mix up the order (A to Z would give answers away)" IsChecked="True"/>
     <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,20,0,0">
@@ -2420,19 +3104,28 @@ STYLES
     $w = New-XamlWindow $x $script:Window
     $w.Title = $Title
     $c = @{}
-    foreach ($n in 'PrHead', 'PrNote', 'PrNameLabel', 'PrName', 'PrQuestion', 'PrAnswers', 'PrExample', 'PrShuffle', 'PrGo', 'PrCancel') { $c[$n] = $w.FindName($n) }
+    foreach ($n in 'PrHead', 'PrNote', 'PrNameLabel', 'PrName', 'PrQuestionLabel', 'PrQuestion', 'PrClip', 'PrStart', 'PrLength', 'PrAnswers', 'PrExample', 'PrShuffle', 'PrGo', 'PrCancel') { $c[$n] = $w.FindName($n) }
+    $music = $Kind -eq 'Music'
     $c.PrHead.Text = $Head
     $c.PrNote.Text = $Note
     $c.PrNote.Visibility = if ($Note) { 'Visible' } else { 'Collapsed' }
     $c.PrNameLabel.Text = $NameLabel
     $c.PrName.Text = $Name
-    $c.PrQuestion.Text = 'What is this?'
+    $c.PrQuestionLabel.Text = if ($music) { 'The question for every song (can be left empty)' } else { 'The question for every picture (can be left empty)' }
+    $c.PrQuestion.Text = if ($music) { 'Name the song and the artist' } else { 'What is this?' }
+    $c.PrClip.Visibility = if ($music) { 'Visible' } else { 'Collapsed' }
+    $c.PrLength.Add_PreviewTextInput({ param($s, $e) if ($e.Text -notmatch '^\d+$') { $e.Handled = $true } })
+    $c.PrAnswers.Content = if ($music) { "Use each song's artist and title as its answer (from its tags, or else its file name)" } else { "Use each picture's file name as its answer" }
     $c.PrGo.Content = $GoText
-    $ex = @($Examples | Select-Object -First 3 | ForEach-Object { "$($_.Name) gives `"$(ConvertTo-AnswerName $_.Name)`"" })
+    $ex = @($Examples | Select-Object -First 3 | ForEach-Object { "$($_.Name) gives `"$(if ($music) { Get-SongAnswer $_ } else { ConvertTo-AnswerName $_.Name })`"" })
     $c.PrExample.Text = ($ex -join "`n") + "`nYou can change any answer afterwards."
     $script:PicOptions = $null
     $c.PrGo.Add_Click({
-        $script:PicOptions = @{ Name = $c.PrName.Text.Trim(); Question = $c.PrQuestion.Text.Trim(); Answers = [bool]$c.PrAnswers.IsChecked; Shuffle = [bool]$c.PrShuffle.IsChecked }
+        $start = ConvertFrom-Clock $c.PrStart.Text
+        if ($null -eq $start) { $c.PrStart.BorderBrush = Get-Brush 'Warn'; return }
+        $len = 15; [void][int]::TryParse($c.PrLength.Text, [ref]$len)
+        $script:PicOptions = @{ Name = $c.PrName.Text.Trim(); Question = $c.PrQuestion.Text.Trim(); Answers = [bool]$c.PrAnswers.IsChecked
+                                Shuffle = [bool]$c.PrShuffle.IsChecked; Start = $start; Length = $len; Kind = $Kind }
         $w.Close()
     })
     $c.PrCancel.Add_Click({ $w.Close() })
@@ -2442,7 +3135,7 @@ STYLES
 }
 
 function New-PictureRound {
-    <# A round of the given pictures, one question each. Pictures that can't be read are counted in $script:PicSkipped. #>
+    <# A round of the given pictures (or songs), one question each. Files that can't be read are counted in $script:PicSkipped. #>
     param($Pictures, [string]$Name, $Options)
     $order = if ($Options.Shuffle) { $rand = New-Object Random; @($Pictures | Sort-Object { $rand.Next() }) } else { @($Pictures) }
     $round = New-Object QuizMakerCore.Round
@@ -2451,66 +3144,84 @@ function New-PictureRound {
         try {
             $q = New-Object QuizMakerCore.Question
             $q.Text = $Options.Question
-            if ($Options.Answers) { $q.Answer = ConvertTo-AnswerName $p.Name }
-            $q.Picture = [QuizMakerCore.Store]::AddPicture($p.FullName)
+            if ($Options.Kind -eq 'Music') {
+                if ($Options.Answers) { $q.Answer = Get-SongAnswer $p }
+                $q.Sound = [QuizMakerCore.Store]::AddSound($p.FullName)
+                $q.SoundName = $p.Name
+                $q.SoundStart = $Options.Start
+                $q.SoundLength = $Options.Length
+            } else {
+                if ($Options.Answers) { $q.Answer = ConvertTo-AnswerName $p.Name }
+                $q.Picture = [QuizMakerCore.Store]::AddPicture($p.FullName)
+            }
             $round.Questions.Add($q)
-        } catch { $script:PicSkipped++; Write-AppLog "Picture skipped: $($p.FullName): $($_.Exception.Message)" }
+        } catch { $script:PicSkipped++; Write-AppLog "Skipped $($p.FullName): $($_.Exception.Message)" }
     }
     return $round
 }
 
 function Add-PictureRound {
-    <# A round from a folder of pictures: one question per picture, the file name as its answer. #>
-    param([string]$Folder)
+    <# A round from a folder of pictures (or songs): one question per file. #>
+    param([string]$Folder, [string]$Kind = 'Picture')
     $quiz = $script:Quiz
     if (-not $quiz) { return }
-    if (-not $Folder) { $Folder = Select-PictureFolder 'Pick a folder of pictures for the round (each picture becomes a question)' }
+    $music = $Kind -eq 'Music'
+    $what = if ($music) { 'song' } else { 'picture' }
+    if (-not $Folder) { $Folder = Select-PictureFolder "Pick a folder of $($what)s for the round (each $what becomes a question)" }
     if (-not $Folder) { return }
-    $pics = Get-FolderPictures $Folder
-    if (-not $pics.Count) { [void](Show-AppMessage "There are no pictures (.jpg, .png, .gif or .bmp) in $Folder."); return }
-    $o = Show-PictureOptions -Title 'Picture round' -Head "$($pics.Count) picture$(if ($pics.Count -ne 1) { 's' }) found in $(Split-Path -Leaf $Folder)" `
-        -NameLabel 'Round name' -Name (Split-Path -Leaf $Folder) -Examples $pics -GoText 'Make the round'
+    $pics = Get-FolderPictures $Folder $Kind
+    if (-not $pics.Count) {
+        $types = if ($music) { '.mp3, .m4a, .wav, .wma, .aac or .flac songs' } else { 'pictures (.jpg, .png, .gif or .bmp)' }
+        [void](Show-AppMessage "There are no $types in $Folder."); return
+    }
+    $o = Show-PictureOptions -Title $(if ($music) { 'Music round' } else { 'Picture round' }) -Head "$($pics.Count) $what$(if ($pics.Count -ne 1) { 's' }) found in $(Split-Path -Leaf $Folder)" `
+        -NameLabel 'Round name' -Name (Split-Path -Leaf $Folder) -Examples $pics -GoText 'Make the round' -Kind $Kind
     if (-not $o) { return }
     $script:PicSkipped = 0
-    $round = New-PictureRound $pics $o.Name $o
+    $script:Window.Cursor = [Windows.Input.Cursors]::Wait
+    try { $round = New-PictureRound $pics $o.Name $o } finally { $script:Window.Cursor = $null }
     $quiz.Rounds.Add($round)
     Select-Item $script:UI.LstRounds $round
-    $msg = "Made $($round.Title) with $($round.Questions.Count) pictures."
+    $msg = "Made $($round.Title) with $($round.Questions.Count) $($what)s."
     if ($script:PicSkipped) { $msg += " $script:PicSkipped couldn't be read and were left out." }
-    Set-Status "$msg Check the answers: they come from the file names."
+    Set-Status "$msg Check the answers: they come from the $(if ($music) { 'tags and file names' } else { 'file names' })."
 }
 
 function Add-PictureQuiz {
-    <# A whole quiz from a folder of pictures. Each folder of pictures inside it is a round (named after
-       the folder); pictures loose in the folder itself make a round of their own. #>
-    param([string]$Folder)
-    if (-not $Folder) { $Folder = Select-PictureFolder 'Pick the folder of pictures for the quiz. Each folder of pictures inside it becomes a round.' }
+    <# A whole quiz from a folder of pictures (or songs). Each folder inside it is a round (named after
+       the folder); files loose in the folder itself make a round of their own. #>
+    param([string]$Folder, [string]$Kind = 'Picture')
+    $music = $Kind -eq 'Music'
+    $what = if ($music) { 'song' } else { 'picture' }
+    if (-not $Folder) { $Folder = Select-PictureFolder "Pick the folder of $($what)s for the quiz. Each folder of $($what)s inside it becomes a round." }
     if (-not $Folder) { return }
     $sets = @()
-    $top = Get-FolderPictures $Folder
-    if ($top.Count) { $sets += , @($(if (@(Get-ChildItem -LiteralPath $Folder -Directory -ErrorAction SilentlyContinue).Count) { 'Pictures' } else { Split-Path -Leaf $Folder }), $top) }
+    $top = Get-FolderPictures $Folder $Kind
+    $loose = if ($music) { 'Songs' } else { 'Pictures' }
+    if ($top.Count) { $sets += , @($(if (@(Get-ChildItem -LiteralPath $Folder -Directory -ErrorAction SilentlyContinue).Count) { $loose } else { Split-Path -Leaf $Folder }), $top) }
     foreach ($sub in @(Get-ChildItem -LiteralPath $Folder -Directory -ErrorAction SilentlyContinue | Sort-Object Name)) {
-        $p = Get-FolderPictures $sub.FullName
+        $p = Get-FolderPictures $sub.FullName $Kind
         if ($p.Count) { $sets += , @($sub.Name, $p) }
     }
-    if (-not $sets.Count) { [void](Show-AppMessage "There are no pictures (.jpg, .png, .gif or .bmp) in $Folder or the folders inside it."); return }
+    if (-not $sets.Count) { [void](Show-AppMessage "There are no $($what)s in $Folder or the folders inside it."); return }
     $total = ($sets | ForEach-Object { $_[1].Count } | Measure-Object -Sum).Sum
-    $note = if ($sets.Count -gt 1) { 'Rounds: ' + (($sets | ForEach-Object { "$($_[0]) ($($_[1].Count))" }) -join ', ') } else { 'One round. Folders of pictures inside the folder would each make a round of their own.' }
-    $o = Show-PictureOptions -Title 'Picture quiz' -Head "$total pictures in $($sets.Count) round$(if ($sets.Count -ne 1) { 's' }), from $(Split-Path -Leaf $Folder)" `
-        -NameLabel 'Quiz title' -Name (Split-Path -Leaf $Folder) -Note $note -Examples $sets[0][1] -GoText 'Make the quiz'
+    $note = if ($sets.Count -gt 1) { 'Rounds: ' + (($sets | ForEach-Object { "$($_[0]) ($($_[1].Count))" }) -join ', ') } else { "One round. Folders of $($what)s inside the folder would each make a round of their own." }
+    $o = Show-PictureOptions -Title $(if ($music) { 'Music quiz' } else { 'Picture quiz' }) -Head "$total $($what)s in $($sets.Count) round$(if ($sets.Count -ne 1) { 's' }), from $(Split-Path -Leaf $Folder)" `
+        -NameLabel 'Quiz title' -Name (Split-Path -Leaf $Folder) -Note $note -Examples $sets[0][1] -GoText 'Make the quiz' -Kind $Kind
     if (-not $o) { return }
     $script:PicSkipped = 0
     $q = New-Object QuizMakerCore.Quiz
     $q.Title = if ($o.Name) { $o.Name } else { Split-Path -Leaf $Folder }
-    foreach ($set in $sets) { $q.Rounds.Add((New-PictureRound $set[1] $set[0] $o)) }
+    $script:Window.Cursor = [Windows.Input.Cursors]::Wait
+    try { foreach ($set in $sets) { $q.Rounds.Add((New-PictureRound $set[1] $set[0] $o)) } } finally { $script:Window.Cursor = $null }
     $q.Track()
     Register-Quiz $q
     [QuizMakerCore.Store]::Save($q)
     $script:Quizzes.Insert(0, $q)
     Select-Item $script:UI.LstQuizzes $q
-    $msg = "Made the picture quiz $($q.Name): $($q.Rounds.Count) round$(if ($q.Rounds.Count -ne 1) { 's' }), $($q.QuestionCount) pictures."
+    $msg = "Made the $(if ($music) { 'music' } else { 'picture' }) quiz $($q.Name): $($q.Rounds.Count) round$(if ($q.Rounds.Count -ne 1) { 's' }), $($q.QuestionCount) $($what)s."
     if ($script:PicSkipped) { $msg += " $script:PicSkipped couldn't be read and were left out." }
-    Set-Status "$msg Check the answers: they come from the file names."
+    Set-Status "$msg Check the answers: they come from the $(if ($music) { 'tags and file names' } else { 'file names' })."
     Update-Buttons
 }
 
@@ -3352,6 +4063,11 @@ STYLES
     <TextBlock Text="Show it on" Style="{StaticResource Label}" Margin="0,14,0,0"/>
     <ComboBox x:Name="NsScreen"/>
     <TextBlock x:Name="NsScreenNote" Foreground="{Soft}" FontSize="12" TextWrapping="Wrap" Margin="2,6,0,0"/>
+    <DockPanel Margin="0,8,0,0">
+      <Button x:Name="NsCastAdd" DockPanel.Dock="Right" Content="Add" Style="{StaticResource Small}" Margin="8,0,0,0"/>
+      <TextBlock DockPanel.Dock="Left" Text="Chromecast not listed? Its address:" Foreground="{Soft}" FontSize="12" VerticalAlignment="Center" Margin="2,0,8,0"/>
+      <TextBox x:Name="NsCastIp" Height="28" ToolTip="The Chromecast's address on your network, such as 192.168.1.50 (in the Google Home app: the device, Settings, Device information)"/>
+    </DockPanel>
     <TextBlock Text="Show the answers" Style="{StaticResource Label}" Margin="0,14,0,0"/>
     <ComboBox x:Name="NsAnswers">
       <ComboBoxItem Tag="Round" Content="After each round"/>
@@ -3359,6 +4075,7 @@ STYLES
       <ComboBoxItem Tag="None" Content="Not at all"/>
     </ComboBox>
     <CheckBox x:Name="NsScores" Content="Show the scores after each round's answers, and at the end" Margin="0,14,0,0"/>
+    <CheckBox x:Name="NsAuto" Content="Play sound clips when their question comes up (P plays one again)"/>
     <TextBlock Text="Countdown for each question" Style="{StaticResource Label}" Margin="0,14,0,0"/>
     <ComboBox x:Name="NsTimer">
       <ComboBoxItem Tag="0" Content="None"/>
@@ -3371,7 +4088,7 @@ STYLES
     </ComboBox>
     <Border Background="{Band}" CornerRadius="6" Padding="12,10" Margin="0,18,0,0">
       <TextBlock Foreground="{Soft}" FontSize="13" TextWrapping="Wrap" LineHeight="19"
-                 Text="Next: Right arrow, Space or a click. Back: Left arrow. S: scores. B: blank the screen. Esc: finish. A presentation clicker works too."/>
+                 Text="Next: Right arrow, Space or a click. Back: Left arrow. P: play the sound clip again. S: scores. B: blank the screen. Esc: finish. A presentation clicker works too. On a Chromecast the TV shows the quiz and plays the clips, and you run it from the control window here."/>
     </Border>
     <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,20,0,0">
       <Button x:Name="NsGo" Content="Start" Style="{StaticResource Accent}" MinWidth="96" IsDefault="True"/>
@@ -3383,7 +4100,7 @@ STYLES
     $w = New-XamlWindow $x $script:Window
     $w.Title = 'Quiz night'
     $c = @{}
-    foreach ($n in 'NsHead', 'NsScreen', 'NsScreenNote', 'NsAnswers', 'NsScores', 'NsTimer', 'NsGo', 'NsCancel') { $c[$n] = $w.FindName($n) }
+    foreach ($n in 'NsHead', 'NsScreen', 'NsScreenNote', 'NsCastIp', 'NsCastAdd', 'NsAnswers', 'NsScores', 'NsAuto', 'NsTimer', 'NsGo', 'NsCancel') { $c[$n] = $w.FindName($n) }
     $s = $script:Settings
     $c.NsHead.Text = "Quiz night: $($quiz.Name)"
     $screens = @(Get-Screens)
@@ -3396,19 +4113,52 @@ STYLES
         [void]$c.NsScreen.Items.Add($item)
         if ($sc -eq $pick) { $c.NsScreen.SelectedItem = $item }
     }
-    $c.NsScreenNote.Text = if ($screens.Count -gt 1) { 'On the other screen you get a control window with each answer, the notes and the list of slides.' }
-                           else { 'Only one screen is connected: plug in the TV (Windows key + P, Extend) to show it there and keep a control window on this screen.' }
+    $screenNote = if ($screens.Count -gt 1) { 'On the other screen you get a control window with each answer, the notes and the list of slides.' }
+                  else { 'Only one screen is connected: plug in the TV (Windows key + P, Extend), or cast to a Chromecast, to keep a control window on this screen.' }
+    $c.NsScreenNote.Text = "$screenNote Looking for Chromecasts..."
+    # Chromecasts: the last one used straight away, then any found on the network.
+    $addCast = {
+        param([string]$Ip, [int]$Port, [string]$Name)
+        $tag = "cast:$($Ip):$Port|$Name"
+        foreach ($i in $c.NsScreen.Items) { if ([string]$i.Tag -like "cast:$($Ip):$Port|*") { return $i } }
+        $item = New-Object Windows.Controls.ComboBoxItem
+        $item.Content = "Chromecast: $Name"; $item.Tag = $tag
+        [void]$c.NsScreen.Items.Add($item)
+        return $item
+    }
+    if ($s.NightScreen -match '^cast:([^:]+):(\d+)\|(.*)$') { $c.NsScreen.SelectedItem = & $addCast $Matches[1] ([int]$Matches[2]) $Matches[3] }
+    [QuizMakerCore.CastClient]::BeginDiscover(2500)
+    $finding = New-Object Windows.Threading.DispatcherTimer
+    $finding.Interval = [TimeSpan]::FromMilliseconds(300)
+    $finding.Add_Tick({
+        if ([QuizMakerCore.CastClient]::Searching) { return }
+        $finding.Stop()
+        $found = @([QuizMakerCore.CastClient]::Found)
+        foreach ($d in $found) { [void](& $addCast $d.Address $d.Port $d.Name) }
+        $c.NsScreenNote.Text = if ($found.Count) { "$screenNote Found $($found.Count) Chromecast$(if ($found.Count -ne 1) { 's' }) too." }
+                               else { "$screenNote No Chromecast was found (it must be on the same network as this PC)." }
+    })
+    $finding.Start()
+    $c.NsCastAdd.Add_Click({
+        $ip = $c.NsCastIp.Text.Trim()
+        $a = $null
+        if (-not [Net.IPAddress]::TryParse($ip, [ref]$a)) { $c.NsCastIp.BorderBrush = Get-Brush 'Warn'; return }
+        $c.NsScreen.SelectedItem = & $addCast $ip 8009 $ip
+        $c.NsCastIp.Text = ''
+    })
     foreach ($i in $c.NsAnswers.Items) { if ($i.Tag -eq $s.NightAnswers) { $c.NsAnswers.SelectedItem = $i } }
     if (-not $c.NsAnswers.SelectedItem) { $c.NsAnswers.SelectedIndex = 0 }
     foreach ($i in $c.NsTimer.Items) { if ($i.Tag -eq [string]$s.NightTimer) { $c.NsTimer.SelectedItem = $i } }
     if (-not $c.NsTimer.SelectedItem) { $c.NsTimer.SelectedIndex = 0 }
     $c.NsScores.IsChecked = $s.NightScores
+    $c.NsAuto.IsChecked = $s.NightAutoPlay
     if (-not $quiz.TeamList.Count) { $c.NsScores.Content = 'Show the scores (add the teams with Scores... or S during the quiz)' }
     $script:NightGo = $false
     $c.NsGo.Add_Click({
         $s.NightScreen = [string]$c.NsScreen.SelectedItem.Tag
         $s.NightAnswers = [string]$c.NsAnswers.SelectedItem.Tag
         $s.NightScores = [bool]$c.NsScores.IsChecked
+        $s.NightAutoPlay = [bool]$c.NsAuto.IsChecked
         $s.NightTimer = [int]$c.NsTimer.SelectedItem.Tag
         Save-AppSetting
         $script:NightGo = $true
@@ -3416,6 +4166,7 @@ STYLES
     })
     $c.NsCancel.Add_Click({ $w.Close() })
     [void]$w.ShowDialog()
+    $finding.Stop()
     if ($script:NightGo) { Start-QuizNight }
 }
 
@@ -3457,7 +4208,12 @@ $script:NightXaml = @'
       </LinearGradientBrush>
     </Grid.Background>
     <Viewbox Stretch="Uniform">
-      <Grid Width="1600" Height="900">
+      <Grid x:Name="NtCanvas" Width="1600" Height="900">
+        <Grid.Background>
+          <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
+            <GradientStop Color="#0B0F2A" Offset="0"/><GradientStop Color="#1A2370" Offset="0.65"/><GradientStop Color="#2A1A5E" Offset="1"/>
+          </LinearGradientBrush>
+        </Grid.Background>
         <!-- Top line: quiz title, round, how far through -->
         <DockPanel VerticalAlignment="Top" Margin="70,44,70,0">
           <TextBlock x:Name="NtCount" DockPanel.Dock="Right" FontSize="30" Foreground="#AEB6E8"/>
@@ -3475,6 +4231,7 @@ $script:NightXaml = @'
           </Border>
           <TextBlock x:Name="NtKicker" FontSize="40" Foreground="#F2B33D" FontWeight="SemiBold" TextAlignment="Center" TextWrapping="Wrap" Margin="0,0,0,10"/>
           <TextBlock x:Name="NtBig" FontSize="72" FontWeight="SemiBold" TextAlignment="Center" TextWrapping="Wrap" LineHeight="86"/>
+          <TextBlock x:Name="NtNote" Text="&#xE8D6;" FontFamily="Segoe MDL2 Assets" FontSize="150" Foreground="#F2B33D" HorizontalAlignment="Center" Margin="0,30,0,0" Visibility="Collapsed"/>
           <Image x:Name="NtPic" MaxHeight="470" MaxWidth="1200" Margin="0,26,0,0" Stretch="Uniform" RenderOptions.BitmapScalingMode="HighQuality"/>
           <Border x:Name="NtAnswerBox" HorizontalAlignment="Center" Background="#26F2B33D" BorderBrush="#F2B33D" BorderThickness="3" CornerRadius="18" Padding="40,16" Margin="0,34,0,0">
             <TextBlock x:Name="NtAnswer" FontSize="62" FontWeight="Bold" Foreground="#FFD37A" TextAlignment="Center" TextWrapping="Wrap"/>
@@ -3496,12 +4253,72 @@ $script:NightXaml = @'
         </StackPanel>
 
         <TextBlock x:Name="NtHint" VerticalAlignment="Bottom" HorizontalAlignment="Center" Margin="0,0,0,34" FontSize="24" Foreground="#8C94C8"
-                   Text="Right arrow or Space: next   ·   Left arrow: back   ·   S: scores   ·   B: blank   ·   Esc: finish"/>
+                   Text="Right arrow or Space: next   ·   Left arrow: back   ·   P: play the clip   ·   S: scores   ·   B: blank   ·   Esc: finish"/>
         <Border x:Name="NtBlank" Background="#000000" Visibility="Collapsed"/>
       </Grid>
     </Viewbox>
   </Grid>
 </Window>
+'@
+
+# The page the Chromecast shows: the current slide (a picture made here) and the sound clips.
+# It asks this PC what to show four times a second.
+$script:CastPage = @'
+<!doctype html>
+<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Quiz night</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #0B0F2A; overflow: hidden; cursor: none; }
+  img { position: absolute; left: 0; top: 0; width: 100%; height: 100%; object-fit: contain; transition: opacity .35s; opacity: 0; }
+</style></head>
+<body><img id="a" alt=""><img id="b" alt=""><audio id="au" preload="auto"></audio>
+<script>
+var v = -1, front = 'a', soundId = null, fadeTimer = null, stopTimer = null;
+var au = document.getElementById('au');
+function show(n) {
+  var back = front === 'a' ? 'b' : 'a', img = document.getElementById(back);
+  img.onload = function () { img.style.opacity = 1; document.getElementById(front).style.opacity = 0; front = back; };
+  img.src = 'slide?v=' + n;
+}
+function stopSound(fade) {
+  clearTimeout(stopTimer); clearInterval(fadeTimer);
+  if (au.paused) return;
+  if (!fade) { au.pause(); return; }
+  fadeTimer = setInterval(function () {
+    au.volume = Math.max(0, au.volume - 0.1);
+    if (au.volume <= 0.01) { clearInterval(fadeTimer); au.pause(); }
+  }, 100);
+}
+function play(s) {
+  stopSound(false);
+  au.volume = 1;
+  var go = function () {
+    au.currentTime = s.start;
+    var p = au.play();
+    if (p && p.catch) p.catch(function () {});
+    if (s.len > 0) stopTimer = setTimeout(function () { stopSound(true); }, s.len * 1000);
+  };
+  au.onloadedmetadata = function () { au.onloadedmetadata = null; go(); };
+  au.src = s.url;
+  au.load();
+}
+function poll() {
+  var x = new XMLHttpRequest();
+  x.open('GET', 'state?t=' + Date.now());
+  x.timeout = 2000;
+  x.onload = function () {
+    try {
+      var st = JSON.parse(x.responseText);
+      if (st.v !== v) { v = st.v; show(v); }
+      var id = st.sound ? st.sound.id : null;
+      if (id !== soundId) { soundId = id; if (st.sound) play(st.sound); else stopSound(true); }
+    } catch (e) {}
+    setTimeout(poll, 250);
+  };
+  x.onerror = x.ontimeout = function () { setTimeout(poll, 1000); };
+  x.send();
+}
+poll();
+</script></body></html>
 '@
 
 $script:ControlXaml = @'
@@ -3517,6 +4334,7 @@ STYLES
       <StackPanel Orientation="Horizontal">
         <Button x:Name="CtBack" Content="Back"/>
         <Button x:Name="CtNext" Content="Next" Style="{StaticResource Accent}" MinWidth="110"/>
+        <Button x:Name="CtPlay" Content="Play clip (P)"/>
         <Button x:Name="CtScores" Content="Scores (S)"/>
         <Button x:Name="CtBlank" Content="Blank (B)"/>
       </StackPanel>
@@ -3545,12 +4363,20 @@ function Start-QuizNight {
     $target = $screens | Where-Object { $_.Device -eq $s.NightScreen } | Select-Object -First 1
     if (-not $target) { $target = $screens[0] }
     $other = $screens | Where-Object { $_.Device -ne $target.Device } | Select-Object -First 1
+    # Casting: the slides are drawn off screen and sent to the Chromecast as pictures, with the clips;
+    # the control window on this screen runs it.
+    $cast = $null
+    if ($s.NightScreen -match '^cast:([^:]+):(\d+)\|(.*)$') {
+        $cast = @{ Ip = $Matches[1]; Port = [int]$Matches[2]; Name = $Matches[3] }
+        $other = $screens | Where-Object { $_.Primary } | Select-Object -First 1
+        if (-not $other) { $other = $screens[0] }
+    }
 
     $nw = [Windows.Markup.XamlReader]::Load((New-Object System.Xml.XmlNodeReader ([xml]$script:NightXaml)))
     $nw.Title = "$($quiz.Name) - Quiz night"
     $nw.Icon = $script:Window.Icon
     $n = @{}
-    foreach ($name in 'NtCount', 'NtTop', 'NtTimerBox', 'NtTimer', 'NtMain', 'NtBadge', 'NtBadgeText', 'NtKicker', 'NtBig', 'NtPic', 'NtAnswerBox', 'NtAnswer', 'NtSmall', 'NtScores', 'NtHint', 'NtBlank') { $n[$name] = $nw.FindName($name) }
+    foreach ($name in 'NtCount', 'NtTop', 'NtTimerBox', 'NtTimer', 'NtMain', 'NtBadge', 'NtBadgeText', 'NtKicker', 'NtBig', 'NtNote', 'NtPic', 'NtAnswerBox', 'NtAnswer', 'NtSmall', 'NtScores', 'NtHint', 'NtBlank') { $n[$name] = $nw.FindName($name) }
 
     # Placed on the chosen screen, then maximised there (so it fills it at any scaling).
     # Screen positions are in pixels; WPF places windows in its own units (pixels / scaling).
@@ -3558,9 +4384,45 @@ function Start-QuizNight {
     try { $scale = [Windows.PresentationSource]::FromVisual($script:Window).CompositionTarget.TransformFromDevice.M11 } catch { $scale = 1.0 }
     $b = $target.Screen.Bounds
     $nw.WindowStartupLocation = 'Manual'
-    $nw.Left = $b.Left * $scale + 40; $nw.Top = $b.Top * $scale + 40
-    $nw.Width = 800; $nw.Height = 450
-    $nw.Add_SourceInitialized({ $nw.WindowState = 'Maximized' })
+    if ($cast) {
+        $nw.Left = -20000; $nw.Top = 0; $nw.Width = 1600; $nw.Height = 900; $nw.ShowInTaskbar = $false
+        $n.NtHint.Visibility = 'Collapsed'
+    } else {
+        $nw.Left = $b.Left * $scale + 40; $nw.Top = $b.Top * $scale + 40
+        $nw.Width = 800; $nw.Height = 450
+        $nw.Add_SourceInitialized({ $nw.WindowState = 'Maximized' })
+    }
+    $canvas = $nw.FindName('NtCanvas')
+    $script:CastPlayId = 0
+    $capture = {
+        # The slide as a 1920 x 1080 picture for the Chromecast.
+        if (-not $cast -or -not $nw.IsVisible) { return }
+        $canvas.UpdateLayout()
+        $dv = New-Object Windows.Media.DrawingVisual
+        $dc = $dv.RenderOpen()
+        $vb = New-Object Windows.Media.VisualBrush $canvas
+        $dc.DrawRectangle($vb, $null, (New-Object Windows.Rect 0, 0, 1600, 900))
+        $dc.Close()
+        $rtb = New-Object Windows.Media.Imaging.RenderTargetBitmap 1920, 1080, 115.2, 115.2, ([Windows.Media.PixelFormats]::Pbgra32)
+        $rtb.Render($dv)
+        $enc = New-Object Windows.Media.Imaging.JpegBitmapEncoder
+        $enc.QualityLevel = 88
+        [void]$enc.Frames.Add([Windows.Media.Imaging.BitmapFrame]::Create($rtb))
+        $ms = New-Object IO.MemoryStream
+        $enc.Save($ms)
+        [QuizMakerCore.CastServer]::SetSlide($ms.ToArray())
+        $ms.Dispose()
+    }
+    $startClip = {
+        param($Question)
+        if ($cast) {
+            $script:CastPlayId++
+            $inv = [Globalization.CultureInfo]::InvariantCulture
+            $json = '{{"url":"sound/{0}","start":{1},"len":{2},"id":{3}}}' -f [Uri]::EscapeDataString($Question.Sound), $Question.SoundStart.ToString($inv), $Question.SoundLength, $script:CastPlayId
+            [QuizMakerCore.CastServer]::SetSound($json)
+        } else { [void](Start-Clip $Question) }
+    }
+    $stopClip = { if ($cast) { [QuizMakerCore.CastServer]::SetSound('null') } else { Stop-Clip } }
 
     $state = @{ Index = 0; Timer = 0; Blank = $false; Control = $null }
     $script:Night = $state
@@ -3595,6 +4457,8 @@ function Start-QuizNight {
     $render = {
         $sl = $slides[$state.Index]
         $tick.Stop(); $n.NtTimerBox.Visibility = 'Collapsed'
+        & $stopClip
+        $n.NtNote.Visibility = 'Collapsed'
         $n.NtPic.Source = $null; $n.NtPic.Visibility = 'Collapsed'
         $n.NtAnswerBox.Visibility = 'Collapsed'; $n.NtScores.ItemsSource = $null; $n.NtScores.Visibility = 'Collapsed'
         $n.NtBadge.Visibility = 'Collapsed'
@@ -3634,6 +4498,8 @@ function Start-QuizNight {
                     $n.NtPic.MaxHeight = if ($sl.Kind -eq 'Answer') { 330 } elseif ($text) { 470 } else { 600 }
                 }
                 if ($q.Points -ne 1) { & $setText $n.NtSmall "$($q.Points) points" }
+                if ($q.HasSound -and -not $q.HasPicture -and $sl.Kind -eq 'Question') { $n.NtNote.Visibility = 'Visible' }
+                if ($q.HasSound -and $sl.Kind -eq 'Question' -and $s.NightAutoPlay) { & $startClip $q }
                 if ($sl.Kind -eq 'Answer') {
                     $n.NtCount.Text = "Answer $($q.Number) of $($r.Questions.Count)"
                     $n.NtAnswer.Text = $q.AnswerLine
@@ -3696,6 +4562,7 @@ function Start-QuizNight {
             $ct.Back.IsEnabled = $state.Index -gt 0
             $ct.Next.IsEnabled = $state.Index -lt $slides.Count - 1
         }
+        & $capture
     }
     $go = {
         param([int]$To)
@@ -3710,13 +4577,19 @@ function Start-QuizNight {
     $blank = {
         $state.Blank = -not $state.Blank
         $n.NtBlank.Visibility = if ($state.Blank) { 'Visible' } else { 'Collapsed' }
+        & $capture
     }
-    $finish = { $tick.Stop(); $nw.Close() }
+    $finish = { $tick.Stop(); & $stopClip; $nw.Close() }
+    $playClip = {
+        $q = $slides[$state.Index].Question
+        if ($q -and $q.HasSound) { & $startClip $q }
+    }
     $keys = {
         param($src, $e)
         switch ($e.Key) {
             { $_ -in 'Right', 'Space', 'PageDown', 'Down', 'Return', 'N' } { $e.Handled = $true; & $go ($state.Index + 1) }
-            { $_ -in 'Left', 'PageUp', 'Up', 'Back', 'P' } { $e.Handled = $true; & $go ($state.Index - 1) }
+            { $_ -in 'Left', 'PageUp', 'Up', 'Back' } { $e.Handled = $true; & $go ($state.Index - 1) }
+            'P' { $e.Handled = $true; & $playClip }
             'Home' { $e.Handled = $true; & $go 0 }
             'End' { $e.Handled = $true; & $go ($slides.Count - 1) }
             'S' { $e.Handled = $true; & $scores }
@@ -3733,6 +4606,7 @@ function Start-QuizNight {
             $n.NtTimer.Text = '0'
             try { [System.Media.SystemSounds]::Exclamation.Play() } catch { Write-Verbose 'no sound' }
         }
+        & $capture
     })
     $nw.Add_PreviewKeyDown($keys)
     $nw.Add_MouseLeftButtonUp({ & $go ($state.Index + 1) })
@@ -3747,7 +4621,7 @@ function Start-QuizNight {
         $cw.Left = $ob.Left * $scale + 30; $cw.Top = $ob.Top * $scale + 30
         $cw.Height = [Math]::Min(760, $ob.Height * $scale - 60)
         $ct = @{ Window = $cw }
-        foreach ($name in 'CtWhere', 'CtQuestion', 'CtAnswer', 'CtNotes', 'CtList', 'CtBack', 'CtNext', 'CtScores', 'CtBlank', 'CtFinish') { $ct[$name.Substring(2)] = $cw.FindName($name) }
+        foreach ($name in 'CtWhere', 'CtQuestion', 'CtAnswer', 'CtNotes', 'CtList', 'CtBack', 'CtNext', 'CtPlay', 'CtScores', 'CtBlank', 'CtFinish') { $ct[$name.Substring(2)] = $cw.FindName($name) }
         $ct.List.ItemsSource = $slides
         $ct.List.Add_SelectionChanged({ $i = $ct.List.SelectedIndex; if ($i -ge 0 -and $i -ne $state.Index) { & $go $i } })
         $ct.Back.Add_Click({ & $go ($state.Index - 1) })
@@ -3755,6 +4629,7 @@ function Start-QuizNight {
         $ct.Scores.Add_Click($scores)
         $ct.Blank.Add_Click($blank)
         $ct.Finish.Add_Click($finish)
+        $ct.Play.Add_Click($playClip)
         $cw.Add_PreviewKeyDown({
             param($src, $e)
             # Keys pressed in the control window drive the slides too.
@@ -3765,16 +4640,39 @@ function Start-QuizNight {
         $nw.Add_ContentRendered({
             $state.Control.Window.Owner = $nw
             $state.Control.Window.Show()
-            $nw.Activate() | Out-Null
+            if ($cast) { & $capture; $state.Control.Window.Activate() | Out-Null } else { $nw.Activate() | Out-Null }
         })
     }
     $nw.Add_Closed({
-        $tick.Stop(); $hintTimer.Stop()
+        $tick.Stop(); $hintTimer.Stop(); & $stopClip
+        if ($cast) { [QuizMakerCore.CastClient]::StopCasting(); [QuizMakerCore.CastServer]::Stop() }
         if ($state.Control) { try { $state.Control.Window.Close() } catch { Write-Verbose 'control closed' } }
     })
     & $render
     $hintTimer.Start()
-    Write-AppLog "Quiz night started: $($quiz.Name), $($slides.Count) slides, screen $($target.Device)"
+    if ($cast) {
+        Set-Status "Casting to $($cast.Name)..."
+        $script:Window.Cursor = [Windows.Input.Cursors]::Wait
+        try {
+            [QuizMakerCore.CastServer]::Page = $script:CastPage
+            [QuizMakerCore.CastServer]::SetSound('null')
+            $port = [QuizMakerCore.CastServer]::Start()
+            $url = "http://$([QuizMakerCore.CastServer]::LocalAddressFor($cast.Ip)):$port/"
+            [QuizMakerCore.CastClient]::Cast($cast.Ip, $cast.Port, $url)
+            Write-AppLog "Casting quiz night to $($cast.Name) ($($cast.Ip)), page $url"
+        } catch {
+            $why = if ($_.Exception.InnerException) { $_.Exception.InnerException.Message } else { $_.Exception.Message }
+            [QuizMakerCore.CastServer]::Stop()
+            Write-AppLog "Casting to $($cast.Ip) failed: $why"
+            $script:Window.Cursor = $null
+            [void](Show-AppMessage "Quiz night couldn't be cast to $($cast.Name):`n`n$why`n`nCheck the Chromecast is switched on and on the same network as this PC. If Windows asked about the firewall, allow PowerShell on private networks, then try again.")
+            Set-Status 'Quiz night didn''t start.' 'Warn'
+            $script:Night = $null
+            return
+        }
+        $script:Window.Cursor = $null
+    }
+    Write-AppLog "Quiz night started: $($quiz.Name), $($slides.Count) slides, $(if ($cast) { "cast to $($cast.Name)" } else { "screen $($target.Device)" })"
     $script:Window.Hide()
     try { [void]$nw.ShowDialog() }
     finally {
@@ -3804,10 +4702,10 @@ try {
     $ui = @{}
     foreach ($n in 'ImgLogo', 'BtnBank', 'BtnScores', 'BtnSheets', 'BtnNight', 'BtnSettings', 'BtnLook', 'BtnHelp', 'BtnAbout', 'TxtStatus',
                    'TxtFind', 'TxtFindHint', 'BtnNew', 'BtnImport', 'BtnCopy', 'BtnDelete', 'TxtNoQuizzes', 'LstQuizzes',
-                   'TxtPickQuiz', 'PanelQuiz', 'TxtTitle', 'TxtDate', 'BtnCalendar', 'PopCalendar', 'CalDate', 'BtnToday', 'BtnNoDate', 'TxtDateNote', 'TxtTeams', 'BtnAddRound', 'BtnPicRound', 'BtnRoundUp', 'BtnRoundDown', 'BtnDelRound', 'LstRounds',
+                   'TxtPickQuiz', 'PanelQuiz', 'TxtTitle', 'TxtDate', 'BtnCalendar', 'PopCalendar', 'CalDate', 'BtnToday', 'BtnNoDate', 'TxtDateNote', 'TxtTeams', 'BtnAddRound', 'BtnPicRound', 'BtnMusicRound', 'BtnRoundUp', 'BtnRoundDown', 'BtnDelRound', 'LstRounds',
                    'TxtPickRound', 'PanelRound', 'TxtRoundNo', 'TxtRoundName', 'TxtRoundSummary', 'BtnAddQ', 'BtnFromBank', 'BtnQUp', 'BtnQDown', 'BtnMoveTo', 'BtnShuffle', 'BtnDelQ',
                    'TxtNoQuestions', 'LstQuestions', 'TxtPickQuestion', 'PanelQuestion', 'TxtQNo', 'TxtQ', 'TxtA', 'TxtPoints', 'TxtNotes', 'PicDrop', 'TxtNoPic', 'ImgPic',
-                   'BtnPic', 'BtnPaste', 'BtnNoPic') { $ui[$n] = $window.FindName($n) }
+                   'BtnPic', 'BtnPaste', 'BtnNoPic', 'SoundDrop', 'TxtSound', 'PanelClip', 'TxtClipStart', 'TxtClipLen', 'BtnSound', 'BtnPlayClip', 'BtnStopClip', 'BtnNoSound') { $ui[$n] = $window.FindName($n) }
     $script:UI = $ui
     $ui.ImgLogo.Source = Get-AssetImage 'Quiz-Maker.png'
 
@@ -3878,6 +4776,7 @@ try {
     $ui.LstRounds.Add_SelectionChanged({ Invoke-Safely { Show-Round $ui.LstRounds.SelectedItem } })
     $ui.BtnAddRound.Add_Click({ Invoke-Safely { Add-Round } })
     $ui.BtnPicRound.Add_Click({ Invoke-Safely { Add-PictureRound } })
+    $ui.BtnMusicRound.Add_Click({ Invoke-Safely { Add-PictureRound -Kind Music } })
     $ui.BtnRoundUp.Add_Click({ Invoke-Safely { Move-Round -1 } })
     $ui.BtnRoundDown.Add_Click({ Invoke-Safely { Move-Round 1 } })
     $ui.BtnDelRound.Add_Click({ Invoke-Safely { Remove-Round } })
@@ -3907,6 +4806,27 @@ try {
     $ui.BtnPic.Add_Click({ Invoke-Safely { Select-QuestionPicture } })
     $ui.BtnPaste.Add_Click({ Invoke-Safely { Copy-ClipboardPicture } })
     $ui.BtnNoPic.Add_Click({ $q = Get-SelectedQuestion; if ($q) { $q.Picture = $null; Show-Picture; Set-Status 'Picture taken off the question.' } })
+    $ui.BtnSound.Add_Click({ Invoke-Safely { Select-QuestionSound } })
+    $ui.BtnNoSound.Add_Click({ $q = Get-SelectedQuestion; if ($q) { Stop-Clip; $q.Sound = $null; $q.SoundName = $null; Show-Sound; Set-Status 'Sound clip taken off the question.' } })
+    $ui.BtnPlayClip.Add_Click({ Invoke-Safely { [void](Start-Clip (Get-SelectedQuestion)) } })
+    $ui.BtnStopClip.Add_Click({ Stop-Clip })
+    $ui.TxtClipStart.Add_TextChanged({
+        if ($script:SettingClip) { return }
+        $q = Get-SelectedQuestion
+        $v = ConvertFrom-Clock $ui.TxtClipStart.Text
+        if ($q -and $null -ne $v) { $q.SoundStart = $v; $ui.TxtClipStart.BorderBrush = Get-Brush 'Line' } else { $ui.TxtClipStart.BorderBrush = Get-Brush 'Warn' }
+    })
+    $ui.TxtClipLen.Add_PreviewTextInput({ param($s, $e) if ($e.Text -notmatch '^\d+$') { $e.Handled = $true } })
+    $ui.SoundDrop.Add_DragOver({
+        param($s, $e)
+        $e.Effects = if ($e.Data.GetDataPresent([Windows.DataFormats]::FileDrop)) { 'Copy' } else { 'None' }
+        $e.Handled = $true
+    })
+    $ui.SoundDrop.Add_Drop({
+        param($s, $e)
+        $files = $e.Data.GetData([Windows.DataFormats]::FileDrop)
+        if ($files) { Invoke-Safely { Set-QuestionSound @($files)[0] } }
+    })
     $ui.PicDrop.Add_DragOver({
         param($s, $e)
         $e.Effects = if ($e.Data.GetDataPresent([Windows.DataFormats]::FileDrop)) { 'Copy' } else { 'None' }
@@ -3930,7 +4850,7 @@ try {
         else { Show-Quiz $null; Set-Status 'Start with New quiz... (a normal quiz or a picture quiz), or Import... to bring in quizzes you typed in Word.' }
         Update-Buttons
     })
-    $window.Add_Closing({ $script:SaveTimer.Stop(); Save-Dirty })
+    $window.Add_Closing({ $script:SaveTimer.Stop(); Stop-Clip; Save-Dirty })
     Write-AppLog "Started v$script:AppVersion from $script:ProgramDir"
     [void]$window.ShowDialog()
 } catch {

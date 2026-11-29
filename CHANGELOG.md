@@ -6,6 +6,14 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [1.01] - 2026-11-29
+
+### Added
+- Music questions: a song or sound on a question, with where the clip starts and how long it plays (it fades out at the end). Play and stop it in the editor; on quiz night it plays when the question comes up, P plays it again, and the control window has a Play clip button.
+- Music round... makes a round from a folder of songs, and New quiz... now offers Music quiz too (a round for each folder of songs). Answers come from each song's tags (artist and title), or its file name.
+- The Word answers show each question's clip; the questions say (listen).
+- Quiz night on a Chromecast: pick it under Show it on (found on your network, or type its address). The TV shows the quiz and plays the clips through the DashCast receiver, from a small web server in Quiz Maker that runs only during quiz night; you run it from the control window on the PC.
+
 ## [1.00] - 2026-11-29
 First release.
 
