@@ -1,0 +1,21 @@
+{
+  "AppName": "Quiz Maker",
+  "EntryScript": "src\\Quiz-Maker.ps1",
+  "Icon": "assets\\Quiz-Maker.ico",
+  "Side": "Home",
+  "Description": "PowerShell/WPF tool for writing quizzes, printing question and answer sheets in Word and running a quiz night",
+  "RequireAdmin": false,
+  "Release": {
+    "Files": {
+      "Quiz-Maker.ps1": "src\\Quiz-Maker.ps1",
+      "New-QuizMakerShortcut.ps1": "src\\New-QuizMakerShortcut.ps1",
+      "Quiz Maker.cmd": "release\\Quiz Maker.cmd",
+      "assets\\Quiz-Maker.ico": "assets\\Quiz-Maker.ico",
+      "assets\\Quiz-Maker.png": "assets\\Quiz-Maker.png",
+      "README.md": "README.md",
+      "CHANGELOG.md": "CHANGELOG.md",
+      "LICENSE": "LICENSE"
+    },
+    "Shortcut": "New-QuizMakerShortcut.ps1"
+  }
+}

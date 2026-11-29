@@ -1,0 +1,22 @@
+# Changelog
+
+All notable changes to this project are documented here. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/), with versions numbered
+`<major>.<minor>` and a two-digit minor (v1.00, v1.01 ... v1.10) to match the release folder names.
+
+## [Unreleased]
+
+## [1.00] - 2026-11-29
+First release.
+
+### Added
+- Quizzes with a title, the date of the night (typed or picked from a calendar) and optional teams; rounds; questions with answers, points and notes for the quizmaster. Saved as you type.
+- Picture questions: choose a file, drag one in or paste one. A round of pictures prints as a picture round, two to a row. Picture round... makes a round from a folder of pictures, the file names as the answers; New quiz... offers a normal quiz or a picture quiz, made from a folder with a round for each folder of pictures.
+- Word documents (.docx, no Word needed to make them): questions, answers for the quizmaster, team answer sheets and a score sheet. A4 or US Letter, text size, a new page per round, lines to write on. Each quiz's documents go in a folder of their own.
+- Quiz night: the quiz full screen on the TV or a second screen, with the answers after each round or at the end, scores after each round and at the end, an optional countdown, blank screen and a control window on the other screen.
+- Scores: a table of teams and rounds, shown on quiz night and filled in on the score sheet.
+- Question bank: search every question in every quiz, copy questions into a round, or pick some at random from ones not asked lately.
+- Warnings for questions asked twice in a quiz, or in another quiz within the last 12 months (changeable in Settings).
+- Import quizzes typed in Word (.docx, and .doc with Word installed): title, rounds, numbered questions, pictures and answers, including a separate answers file. A lone picture by the title is left out.
+- Copy a quiz, shuffle a round, move questions between rounds, Undo after deleting.
+- Light and dark looks, Help and an About box.
