@@ -2303,14 +2303,18 @@ public static class CastClient {
             if (m[0] == HeartNs && m[2].Contains("\"PING\"")) { Send("sender-0", "receiver-0", HeartNs, "{\"type\":\"PONG\"}"); continue; }
             if (m[0] != RecvNs) continue;
             if (m[2].Contains("LAUNCH_ERROR")) { Close(); throw new InvalidOperationException("The Chromecast wouldn't start the page viewer (DashCast): " + m[2]); }
-            Match app = Regex.Match(m[2], "\\{[^{}]*\"appId\"\\s*:\\s*\"" + DashCastApp + "\"[^{}]*\\}");
-            if (!app.Success) continue;
-            Match t = Regex.Match(app.Value, "\"transportId\"\\s*:\\s*\"([^\"]+)\"");
-            Match sid = Regex.Match(app.Value, "\"sessionId\"\\s*:\\s*\"([^\"]+)\"");
+            // The app's entry holds a list of namespaces ({...} inside it), so it is found by its appId,
+            // and only used once DashCast has said it is listening (its namespace is listed): a message
+            // sent before then is dropped and the TV just shows "Waiting for address".
+            if (!Regex.IsMatch(m[2], "\"appId\"\\s*:\\s*\"" + DashCastApp + "\"")) continue;
+            if (!m[2].Contains(DashCastNs)) continue;
+            Match t = Regex.Match(m[2], "\"transportId\"\\s*:\\s*\"([^\"]+)\"");
+            Match sid = Regex.Match(m[2], "\"sessionId\"\\s*:\\s*\"([^\"]+)\"");
             if (t.Success) { appTransport = t.Groups[1].Value; appSession = sid.Success ? sid.Groups[1].Value : null; }
         }
         if (appTransport == null) { Close(); throw new InvalidOperationException("The Chromecast didn't start the page viewer in time."); }
         Send("sender-0", appTransport, ConnNs, "{\"type\":\"CONNECT\"}");
+        System.Threading.Thread.Sleep(500);
         Send("sender-0", appTransport, DashCastNs, "{\"url\":\"" + url.Replace("\"", "") + "\",\"force\":true,\"reload\":false,\"reload_time\":0}");
         Status = "Casting";
         // Keep the connection alive (answer pings, send our own) until Close().
@@ -4674,10 +4678,13 @@ function Start-QuizNight {
         $script:Window.Cursor = $null
     }
     Write-AppLog "Quiz night started: $($quiz.Name), $($slides.Count) slides, $(if ($cast) { "cast to $($cast.Name)" } else { "screen $($target.Device)" })"
-    $script:Window.Hide()
+    # Minimised, not hidden: the main window is shown with ShowDialog, and hiding a dialog in WPF ends it,
+    # so Quiz Maker would close as soon as quiz night finished.
+    $mainState = $script:Window.WindowState
+    $script:Window.WindowState = 'Minimized'
     try { [void]$nw.ShowDialog() }
     finally {
-        $script:Window.Show(); $script:Window.Activate() | Out-Null
+        $script:Window.WindowState = $mainState; $script:Window.Activate() | Out-Null
         $script:Night = $null
     }
     Set-Status 'Quiz night finished.'
