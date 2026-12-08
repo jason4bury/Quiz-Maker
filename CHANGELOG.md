@@ -6,6 +6,14 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [1.03] - 2026-12-08
+
+### Added
+- Video questions: a clip can be a video (.mp4, .m4v, .mov, .wmv, .avi, .mkv or .webm), with where it starts and how long it plays, the same as a song. Play shows it in the question's clip box; on quiz night it fills the screen when its question comes up, then the question comes back (P plays it again).
+- Video round... makes a round from a folder of videos, and New quiz... offers Video quiz too (a round for each folder of videos). Each video's file name is its answer.
+- On a Chromecast the TV plays the video itself, straight from this PC. Videos that aren't .mp4 (or .m4v or .webm) get a note, because the TV can't play most of them as they are.
+- The question sheet shows a still from each video, with (watch); the answer sheet shows the clip.
+
 ## [1.02] - 2026-12-07
 
 ### Fixed

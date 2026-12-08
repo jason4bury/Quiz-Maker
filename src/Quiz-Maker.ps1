@@ -26,7 +26,7 @@ $ErrorActionPreference = 'Stop'
 # The version lives here and in CHANGELOG.md; Build.cmd stops if they disagree.
 # Two-digit minor: 1.00, 1.01 ... 1.10. The release folder is "Quiz Maker v<version>".
 $script:AppName     = 'Quiz Maker'
-$script:AppVersion  = '1.02'
+$script:AppVersion  = '1.03'
 $script:Description = 'PowerShell/WPF tool for writing quizzes, printing question and answer sheets in Word and running a quiz night'
 $script:Copyright   = 'Copyright (c) 2026 Jason Rhodes'
 $script:RepoUrl     = 'https://github.com/jason4bury/Quiz-Maker'
@@ -602,6 +602,8 @@ public class Question : Bindable {
 
     public Question() { id = Store.NewId(); }
     [OnDeserializing] void Init(StreamingContext c) { points = 1; soundLength = 15; }
+    static readonly string[] VideoTypes = { ".mp4", ".m4v", ".mov", ".wmv", ".avi", ".mkv", ".webm" };
+    public static bool IsVideoFile(string path) { return VideoTypes.Contains((Path.GetExtension(path ?? "") ?? "").ToLowerInvariant()); }
 
     [DataMember(Order = 1)] public string Id { get { return id; } set { id = value; } }
     [DataMember(Order = 2)] public string Text {
@@ -630,7 +632,7 @@ public class Question : Bindable {
     /// <summary>A sound clip (in the app's sounds folder), played on quiz night from SoundStart for SoundLength seconds.</summary>
     [DataMember(Order = 7, EmitDefaultValue = false)] public string Sound {
         get { return sound; }
-        set { if (value == sound) return; sound = string.IsNullOrEmpty(value) ? null : value; Raise("Sound"); Raise("SoundPath"); Raise("HasSound"); Raise("SoundLabel"); }
+        set { if (value == sound) return; sound = string.IsNullOrEmpty(value) ? null : value; Raise("Sound"); Raise("SoundPath"); Raise("HasSound"); Raise("HasVideo"); Raise("HasAudio"); Raise("SoundLabel"); Raise("Line"); }
     }
     /// <summary>The clip's original file name, to show.</summary>
     [DataMember(Order = 8, EmitDefaultValue = false)] public string SoundName {
@@ -645,7 +647,23 @@ public class Question : Bindable {
         get { return soundLength; }
         set { int v = Math.Max(0, Math.Min(600, value)); if (v == soundLength) return; soundLength = v; Raise("SoundLength"); Raise("SoundLabel"); }
     }
+    string videoStill;
+    /// <summary>A still picture from a video clip (in the pictures folder), for the Word sheets.</summary>
+    [DataMember(Order = 11, EmitDefaultValue = false)] public string VideoStill {
+        get { return videoStill; }
+        set { if (value == videoStill) return; videoStill = string.IsNullOrEmpty(value) ? null : value; Raise("VideoStill"); }
+    }
+    public string VideoStillPath {
+        get {
+            if (string.IsNullOrEmpty(videoStill) || Store.PictureDir == null) return null;
+            string p = Path.Combine(Store.PictureDir, videoStill);
+            return File.Exists(p) ? p : null;
+        }
+    }
     public bool HasSound { get { return !string.IsNullOrEmpty(sound); } }
+    /// <summary>The clip is a video (shown full screen on quiz night), not just a sound.</summary>
+    public bool HasVideo { get { return HasSound && IsVideoFile(sound); } }
+    public bool HasAudio { get { return HasSound && !HasVideo; } }
     public string SoundPath {
         get {
             if (string.IsNullOrEmpty(sound) || Store.SoundDir == null) return null;
@@ -660,7 +678,7 @@ public class Question : Bindable {
     public string SoundLabel {
         get {
             if (!HasSound) return "";
-            return (soundName ?? "Sound clip") + ", from " + Clock(soundStart) + (soundLength > 0 ? " for " + soundLength + " seconds" : " to the end");
+            return (soundName ?? (HasVideo ? "Video clip" : "Sound clip")) + ", from " + Clock(soundStart) + (soundLength > 0 ? " for " + soundLength + " seconds" : " to the end");
         }
     }
 
@@ -683,7 +701,7 @@ public class Question : Bindable {
     public string Line {
         get {
             string t = (text ?? "").Trim();
-            if (t.Length == 0) return HasPicture ? "(picture question)" : HasSound ? "(sound question)" : "(new question)";
+            if (t.Length == 0) return HasPicture ? "(picture question)" : HasVideo ? "(video question)" : HasSound ? "(sound question)" : "(new question)";
             return Regex.Replace(t, @"\s*\r?\n\s*", "  ");
         }
     }
@@ -694,7 +712,7 @@ public class Question : Bindable {
     public Question Copy() {
         Question q = new Question();
         q.Text = Text; q.Answer = Answer; q.Points = Points; q.Picture = Picture; q.Notes = Notes;
-        q.Sound = Sound; q.SoundName = SoundName; q.SoundStart = SoundStart; q.SoundLength = SoundLength;
+        q.Sound = Sound; q.SoundName = SoundName; q.SoundStart = SoundStart; q.SoundLength = SoundLength; q.VideoStill = VideoStill;
         return q;
     }
 }
@@ -728,8 +746,10 @@ public class Round : Bindable {
             string s = n + (n == 1 ? " question" : " questions");
             int p = PictureCount;
             if (p > 0) s += (p == n ? ", all pictures" : ", " + p + (p == 1 ? " picture" : " pictures"));
-            int so = Questions.Count(q => q.HasSound);
+            int so = Questions.Count(q => q.HasAudio);
             if (so > 0) s += (so == n ? ", all songs" : ", " + so + (so == 1 ? " song" : " songs"));
+            int vi = Questions.Count(q => q.HasVideo);
+            if (vi > 0) s += (vi == n ? ", all videos" : ", " + vi + (vi == 1 ? " video" : " videos"));
             int pts = MaxPoints;
             if (pts != n) s += ", " + pts + " points";
             return s;
@@ -925,11 +945,46 @@ public static class Store {
     public static bool IsSound(string path) {
         return SoundTypes.Contains((Path.GetExtension(path) ?? "").ToLowerInvariant());
     }
+    public static bool IsVideo(string path) { return Question.IsVideoFile(path); }
+    /// <summary>A sound or a video: anything that can be a question's clip.</summary>
+    public static bool IsClip(string path) { return IsSound(path) || IsVideo(path); }
+    /// <summary>Videos a Chromecast plays as they are (others need converting to MP4 first).</summary>
+    public static bool IsCastableVideo(string path) {
+        string e = (Path.GetExtension(path) ?? "").ToLowerInvariant();
+        return e == ".mp4" || e == ".m4v" || e == ".webm";
+    }
 
-    /// <summary>Copies a song or sound into the app's sounds folder (named by its contents, so it's kept once).</summary>
+    [System.Runtime.InteropServices.ComImport, System.Runtime.InteropServices.Guid("bcc18b79-ba16-442f-80c4-8a59c30c463b"),
+     System.Runtime.InteropServices.InterfaceType(System.Runtime.InteropServices.ComInterfaceType.InterfaceIsIUnknown)]
+    interface IShellItemImageFactory { [System.Runtime.InteropServices.PreserveSig] int GetImage(ThumbSize size, int flags, out IntPtr bitmap); }
+    [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)] struct ThumbSize { public int cx, cy; }
+    [System.Runtime.InteropServices.DllImport("shell32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode, PreserveSig = false)]
+    static extern void SHCreateItemFromParsingName(string path, IntPtr bindCtx, [System.Runtime.InteropServices.MarshalAs(System.Runtime.InteropServices.UnmanagedType.LPStruct)] Guid riid,
+        [System.Runtime.InteropServices.MarshalAs(System.Runtime.InteropServices.UnmanagedType.Interface)] out IShellItemImageFactory item);
+    [System.Runtime.InteropServices.DllImport("gdi32.dll")] static extern bool DeleteObject(IntPtr h);
+
+    /// <summary>A still from a video (Windows' own thumbnail of it) saved in the pictures folder, or null.</summary>
+    public static string AddVideoStill(string videoPath) {
+        IntPtr hbm = IntPtr.Zero;
+        try {
+            IShellItemImageFactory f;
+            SHCreateItemFromParsingName(Path.GetFullPath(videoPath), IntPtr.Zero, new Guid("bcc18b79-ba16-442f-80c4-8a59c30c463b"), out f);
+            ThumbSize size = new ThumbSize { cx = 640, cy = 640 };
+            if (f.GetImage(size, 0x8 | 0x1, out hbm) != 0 || hbm == IntPtr.Zero) return null;   // thumbnail only, bigger size is fine
+            using (System.Drawing.Bitmap b = System.Drawing.Image.FromHbitmap(hbm))
+            using (MemoryStream ms = new MemoryStream()) {
+                if (b.Width < 16 || b.Height < 16) return null;
+                b.Save(ms, System.Drawing.Imaging.ImageFormat.Jpeg);
+                return AddPicture(ms.ToArray(), ".jpg");
+            }
+        } catch { return null; }
+        finally { if (hbm != IntPtr.Zero) DeleteObject(hbm); }
+    }
+
+    /// <summary>Copies a song, sound or video into the app's sounds folder (named by its contents, so it's kept once).</summary>
     public static string AddSound(string sourcePath) {
         string ext = (Path.GetExtension(sourcePath) ?? "").ToLowerInvariant();
-        if (!IsSound(sourcePath)) throw new InvalidOperationException("Only .mp3, .m4a, .wav, .wma, .aac and .flac sounds can be used.");
+        if (!IsClip(sourcePath)) throw new InvalidOperationException("Only .mp3, .m4a, .wav, .wma, .aac and .flac sounds, or .mp4, .m4v, .mov, .wmv, .avi, .mkv and .webm videos, can be used.");
         string hash;
         using (FileStream fs = File.OpenRead(sourcePath))
         using (SHA1 sha = SHA1.Create()) hash = BitConverter.ToString(sha.ComputeHash(fs)).Replace("-", "").Substring(0, 20).ToLowerInvariant();
@@ -1474,9 +1529,12 @@ public static class Sheets {
             RoundHead(d, r, o.NewPagePerRound, first); first = false;
             if (r.AllPictures) { PictureGrid(d, r, o, true, false); continue; }
             foreach (Question q in r.Questions) {
-                bool more = q.HasPicture || o.AnswerLines;
-                d.Add(d.Para(d.Run(q.Number + ".", true) + d.Tab() + d.Run(q.Text.Trim()) + Pts(d, q, o) + (q.HasSound ? d.Run("   (listen)", false, true, 0, d.Soft) : ""), null, null, more, false, 567, 567, 120, 40, null, true));
+                string still = !q.HasPicture && q.HasVideo ? q.VideoStillPath : null;
+                bool more = q.HasPicture || still != null || o.AnswerLines;
+                string cue = q.HasVideo ? "   (watch)" : q.HasSound ? "   (listen)" : "";
+                d.Add(d.Para(d.Run(q.Number + ".", true) + d.Tab() + d.Run(q.Text.Trim()) + Pts(d, q, o) + (cue.Length > 0 ? d.Run(cue, false, true, 0, d.Soft) : ""), null, null, more, false, 567, 567, 120, 40, null, true));
                 if (q.HasPicture) d.Add(d.Para(d.Picture(q.PicturePath, 5400, 3400), null, null, o.AnswerLines, false, 567, 0, 40, 40));
+                else if (still != null) d.Add(d.Para(d.Picture(still, 3600, 2400), null, null, o.AnswerLines, false, 567, 0, 40, 40));
                 if (o.AnswerLines) d.Add(d.Para(d.Run("Answer", false, false, 0, d.Soft) + d.Tab(), null, null, false, false, 567, 0, 160, 120, d.LineTab(d.TextWidth)));
             }
         }
@@ -1500,7 +1558,7 @@ public static class Sheets {
                     d.Add(d.Para(d.Run(q.Number + ".", true) + d.Tab() + ans + Pts(d, q, o), null, null, q.Notes != null, false, 567, 567, 60, q.Notes != null ? 0 : 40));
                 }
                 if (q.Notes != null) d.Add(d.Para(d.Run(q.Notes.Trim(), false, true, 0, d.Soft), null, null, false, false, 567, 0, 0, 60));
-                if (q.HasSound) d.Add(d.Para(d.Run("Sound clip: " + q.SoundLabel, false, true, 0, d.Soft), null, null, false, false, 567, 0, 0, 60));
+                if (q.HasSound) d.Add(d.Para(d.Run((q.HasVideo ? "Video clip: " : "Sound clip: ") + q.SoundLabel, false, true, 0, d.Soft), null, null, false, false, 567, 0, 0, 60));
             }
             d.Add(d.Para(d.Run("Round total: " + r.MaxPoints + (r.MaxPoints == 1 ? " point" : " points"), false, true, 0, d.Soft), null, "right", false, false, 0, 0, 120, 0));
         }
@@ -2022,6 +2080,12 @@ public static class CastServer {
             case ".wav": return "audio/wav";
             case ".flac": return "audio/flac";
             case ".wma": return "audio/x-ms-wma";
+            case ".mp4": case ".m4v": return "video/mp4";
+            case ".webm": return "video/webm";
+            case ".mkv": return "video/x-matroska";
+            case ".mov": return "video/quicktime";
+            case ".avi": return "video/x-msvideo";
+            case ".wmv": return "video/x-ms-wmv";
         }
         return "application/octet-stream";
     }
@@ -2387,6 +2451,11 @@ MUSIC QUESTIONS
 Choose sound... adds a song or sound to a question (.mp3, .m4a, .wav, .wma, .aac or .flac), or drag one onto the sound box. Start at is how far into the song the clip begins (such as 1:05, for the chorus) and Play for is how many seconds it plays (0 plays to the end); it fades out at the end. The play and stop buttons let you hear it. On quiz night the clip plays when its question comes up, and P plays it again.
 Music round... makes a whole round from a folder of songs: one question per song, a clip of each from the same point for the same number of seconds, and each song's artist and title (from its tags, or else its file name) as the answer. New quiz..., then Music quiz, makes a whole quiz the same way, a round for each folder of songs. Songs are copied into Quiz Maker's own folder, so the quiz still plays if the originals move.
 
+VIDEO QUESTIONS
+A clip can be a video too (.mp4, .m4v, .mov, .wmv, .avi, .mkv or .webm): press Choose sound or video..., or drag one onto the clip box, and set where it starts and how long it plays, the same as a song. Play shows it in the box. On quiz night the video fills the screen when its question comes up, then the question comes back when it ends (P plays it again). Good for name the film or TV show, what happens next, or a music video round.
+Video round... makes a whole round from a folder of videos, and New quiz..., then Video quiz, makes a whole quiz, a round for each folder of videos. The answers are the file names (Jaws (1975).mp4 gives Jaws (1975)). The question sheet shows a still from each video with (watch).
+For a Chromecast, use .mp4 (H.264) videos: the TV plays the video straight from this PC, and it can't play most .mkv, .avi, .mov or .wmv files. A video converter (such as HandBrake) turns them into .mp4.
+
 PICTURE QUESTIONS
 Choose picture... adds a picture to a question (.jpg, .png, .gif or .bmp). You can also drag a picture file onto the picture box, or copy a picture and press Paste picture. A round where every question has a picture is a picture round: its pictures are printed two to a row, each with its number and a line to write on. Pictures are copied into Quiz Maker's own folder, so moving or deleting the original later doesn't matter.
 Picture round... makes a whole round from a folder of pictures: one question per picture, with the picture's file name as its answer (Beagle.jpg gives Beagle), all asking the same question (What is this? unless you change it). The order is mixed up unless you untick it. Check the answers afterwards: a file name like chestercathedral.jpg needs a tidy-up.
@@ -2414,8 +2483,8 @@ Quiz night shows the quiz full screen on the TV or second screen: the title, eac
 - Next: Right arrow, Space, Page Down or a click. Back: Left arrow or Page Up. A presentation clicker works too.
 - S: enter the scores. B: blank the screen (press again to bring it back). Home: the start. Esc: finish.
 - With two screens, a control window on your own screen shows each question's answer and notes, the list of slides (click one to jump to it) and the buttons.
-- P: play the question's sound clip again (clips play by themselves when their question comes up, unless you untick that).
-- Chromecast (or a TV with Chromecast built in): pick it under Show it on. Quiz Maker finds the ones on your network; if yours isn't listed, type its address (in the Google Home app: the device, Settings, Device information) and press Add. The TV shows the quiz and plays the sound clips, and you run it from the control window on this PC (the keys work there too). The first time, Windows may ask whether PowerShell may use the network: allow it on private networks, or the TV can't load the quiz. Finish (or Esc) puts the TV back to its usual screen.
+- P: play the question's sound or video clip again (clips play by themselves when their question comes up, unless you untick that). B also stops a video.
+- Chromecast (or a TV with Chromecast built in): pick it under Show it on. Quiz Maker finds the ones on your network; if yours isn't listed, type its address (in the Google Home app: the device, Settings, Device information) and press Add. The TV shows the quiz and plays the sound and video clips, and you run it from the control window on this PC (the keys work there too). The first time, Windows may ask whether PowerShell may use the network: allow it on private networks, or the TV can't load the quiz. Finish (or Esc) puts the TV back to its usual screen.
 
 SCORES
 Scores... (or S on quiz night) is a table of teams and rounds. Type each team's score for each round (halves are fine: 4.5). Add team adds one. Scores are saved with the quiz, shown on quiz night and filled in on the score sheet.
@@ -2613,6 +2682,7 @@ STYLES
               <Button x:Name="BtnAddRound" Content="Add round" Style="{StaticResource Small}" Margin="0,0,6,6"/>
               <Button x:Name="BtnPicRound" Content="Picture round..." Style="{StaticResource Small}" Margin="0,0,6,6" ToolTip="Make a round from a folder of pictures: one question per picture, its file name as the answer"/>
               <Button x:Name="BtnMusicRound" Content="Music round..." Style="{StaticResource Small}" Margin="0,0,6,6" ToolTip="Make a round from a folder of songs: one question per song, a clip of it played on quiz night, its artist and title as the answer"/>
+              <Button x:Name="BtnVideoRound" Content="Video round..." Style="{StaticResource Small}" Margin="0,0,6,6" ToolTip="Make a round from a folder of videos: one question per video, a clip of it shown on quiz night, its file name as the answer"/>
               <Button x:Name="BtnRoundUp" Content="&#xE74A;" Style="{StaticResource Icon}" Margin="0,0,4,6" ToolTip="Move the round up"/>
               <Button x:Name="BtnRoundDown" Content="&#xE74B;" Style="{StaticResource Icon}" Margin="0,0,4,6" ToolTip="Move the round down"/>
               <Button x:Name="BtnDelRound" Content="&#xE74D;" Style="{StaticResource Icon}" Margin="0,0,4,6" ToolTip="Delete the round"/>
@@ -2661,7 +2731,11 @@ STYLES
                       </TextBlock>
                       <TextBlock Text="&#xE8D6;" FontFamily="Segoe MDL2 Assets" Foreground="{Soft}" Margin="0,2,6,0" ToolTip="Has a sound clip">
                         <TextBlock.Style><Style TargetType="TextBlock"><Setter Property="Visibility" Value="Collapsed"/>
-                          <Style.Triggers><DataTrigger Binding="{Binding HasSound}" Value="True"><Setter Property="Visibility" Value="Visible"/></DataTrigger></Style.Triggers></Style></TextBlock.Style>
+                          <Style.Triggers><DataTrigger Binding="{Binding HasAudio}" Value="True"><Setter Property="Visibility" Value="Visible"/></DataTrigger></Style.Triggers></Style></TextBlock.Style>
+                      </TextBlock>
+                      <TextBlock Text="&#xE714;" FontFamily="Segoe MDL2 Assets" Foreground="{Soft}" Margin="0,2,6,0" ToolTip="Has a video clip">
+                        <TextBlock.Style><Style TargetType="TextBlock"><Setter Property="Visibility" Value="Collapsed"/>
+                          <Style.Triggers><DataTrigger Binding="{Binding HasVideo}" Value="True"><Setter Property="Visibility" Value="Visible"/></DataTrigger></Style.Triggers></Style></TextBlock.Style>
                       </TextBlock>                      <TextBlock Text="{Binding PointsLabel}" Foreground="{Soft}" FontSize="12"/>
                     </StackPanel>
                     <StackPanel>
@@ -2717,14 +2791,17 @@ STYLES
                 <Button x:Name="BtnPaste" Content="Paste picture" Style="{StaticResource Small}" Margin="0,0,6,6" ToolTip="Use a picture you copied (Ctrl + C) in another app or a web browser"/>
                 <Button x:Name="BtnNoPic" Content="Remove picture" Style="{StaticResource Small}" Margin="0,0,0,6"/>
               </WrapPanel>
-              <TextBlock Text="Sound clip (optional)" Style="{StaticResource Label}"/>
+              <TextBlock Text="Sound or video clip (optional)" Style="{StaticResource Label}"/>
               <Border Background="{Band}" BorderBrush="{Line}" BorderThickness="1" CornerRadius="6" Padding="12,10" AllowDrop="True" x:Name="SoundDrop">
                 <StackPanel>
                   <TextBlock x:Name="TxtSound" Foreground="{Soft}" TextWrapping="Wrap"/>
+                  <Border x:Name="VidBox" Background="#000000" Height="190" CornerRadius="4" Margin="0,10,0,0" Visibility="Collapsed">
+                    <Rectangle x:Name="VidRect"/>
+                  </Border>
                   <Grid x:Name="PanelClip" Margin="0,10,0,0">
                     <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="70"/><ColumnDefinition Width="16"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="60"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
                     <TextBlock Text="Start at" VerticalAlignment="Center" Margin="0,0,8,0"/>
-                    <TextBox x:Name="TxtClipStart" Grid.Column="1" Height="30" TextAlignment="Center" ToolTip="Minutes and seconds into the song, such as 1:05 (0:00 is the start)"/>
+                    <TextBox x:Name="TxtClipStart" Grid.Column="1" Height="30" TextAlignment="Center" ToolTip="Minutes and seconds into the song or video, such as 1:05 (0:00 is the start)"/>
                     <TextBlock Grid.Column="3" Text="Play for" VerticalAlignment="Center" Margin="0,0,8,0"/>
                     <TextBox x:Name="TxtClipLen" Grid.Column="4" Height="30" TextAlignment="Center" MaxLength="3" Text="{Binding SoundLength, UpdateSourceTrigger=PropertyChanged}" ToolTip="Seconds (0 plays to the end)"/>
                     <TextBlock Grid.Column="5" Text="seconds" VerticalAlignment="Center" Margin="8,0,0,0"/>
@@ -2732,10 +2809,10 @@ STYLES
                 </StackPanel>
               </Border>
               <WrapPanel Margin="0,8,0,0">
-                <Button x:Name="BtnSound" Content="Choose sound..." Style="{StaticResource Small}" Margin="0,0,6,6" ToolTip="A song or sound to play with this question on quiz night (.mp3, .m4a, .wav, .wma, .aac, .flac)"/>
+                <Button x:Name="BtnSound" Content="Choose sound or video..." Style="{StaticResource Small}" Margin="0,0,6,6" ToolTip="A song, sound or video to play with this question on quiz night (.mp3, .m4a, .wav, .wma, .aac, .flac; .mp4, .m4v, .mov, .wmv, .avi, .mkv, .webm)"/>
                 <Button x:Name="BtnPlayClip" Content="&#xE768;" Style="{StaticResource Icon}" Margin="0,0,4,6" ToolTip="Play the clip"/>
                 <Button x:Name="BtnStopClip" Content="&#xE71A;" Style="{StaticResource Icon}" Margin="0,0,6,6" ToolTip="Stop"/>
-                <Button x:Name="BtnNoSound" Content="Remove sound" Style="{StaticResource Small}" Margin="0,0,0,6"/>
+                <Button x:Name="BtnNoSound" Content="Remove clip" Style="{StaticResource Small}" Margin="0,0,0,6"/>
               </WrapPanel>
             </StackPanel>
           </ScrollViewer>
@@ -2846,23 +2923,38 @@ $script:ClipTimer.Add_Tick({
 })
 
 function Start-Clip($Question) {
-    <# Plays a question's clip from its start for its length. $false if it has none (or the file is gone). #>
+    <# Plays a question's clip from its start for its length. $false if it has none (or the file is gone).
+       A video is shown in $script:VideoTarget (@{ Box; Rect }): the editor's box, or the quiz night screen. #>
     Stop-Clip
     if (-not $Question -or -not $Question.HasSound) { return $false }
     $path = $Question.SoundPath
-    if (-not $path) { Set-Status "The sound file for this question is missing from $([QuizMakerCore.Store]::SoundDir). Choose it again." 'Warn'; return $false }
+    if (-not $path) { Set-Status "The $(if ($Question.HasVideo) { 'video' } else { 'sound' }) file for this question is missing from $([QuizMakerCore.Store]::SoundDir). Choose it again." 'Warn'; return $false }
     $script:ClipStart = [double]$Question.SoundStart
     $script:ClipLen = [int]$Question.SoundLength
     $p = New-Object Windows.Media.MediaPlayer
     $script:Player = $p
+    $script:ClipVideo = $null
+    if ($Question.HasVideo -and $script:VideoTarget) {
+        $vd = New-Object Windows.Media.VideoDrawing
+        $vd.Player = $p
+        $vd.Rect = New-Object Windows.Rect 0, 0, 16, 9
+        $br = New-Object Windows.Media.DrawingBrush $vd
+        $br.Stretch = 'Uniform'
+        $script:VideoTarget.Rect.Fill = $br
+        $script:ClipVideo = $vd
+    }
     $p.Add_MediaOpened({
         if ($this -ne $script:Player) { return }
+        if ($script:ClipVideo -and $script:VideoTarget) {
+            if ($this.NaturalVideoWidth -gt 0 -and $this.NaturalVideoHeight -gt 0) { $script:ClipVideo.Rect = New-Object Windows.Rect 0, 0, $this.NaturalVideoWidth, $this.NaturalVideoHeight }
+            $script:VideoTarget.Box.Visibility = 'Visible'
+        }
         $this.Position = [TimeSpan]::FromSeconds($script:ClipStart)
         $this.Volume = 1.0
         $this.Play()
         if ($script:ClipLen -gt 0) { $script:ClipTimer.Interval = [TimeSpan]::FromSeconds($script:ClipLen); $script:ClipTimer.Start() }
     })
-    $p.Add_MediaFailed({ param($s, $e) Write-AppLog "Sound clip couldn't play: $($e.ErrorException.Message)"; Set-Status "That sound couldn't be played: $($e.ErrorException.Message)" 'Warn' })
+    $p.Add_MediaFailed({ param($s, $e) Write-AppLog "Clip couldn't play: $($e.ErrorException.Message)"; Set-Status "That clip couldn't be played: $($e.ErrorException.Message)" 'Warn'; Stop-Clip })
     $p.Add_MediaEnded({ Stop-Clip })
     $p.Open([Uri]$path)
     return $true
@@ -2872,6 +2964,8 @@ function Stop-Clip {
     $script:ClipTimer.Stop()
     $p = $script:Player
     $script:Player = $null
+    $script:ClipVideo = $null
+    if ($script:VideoTarget) { $script:VideoTarget.Box.Visibility = 'Collapsed'; $script:VideoTarget.Rect.Fill = $null }
     if ($p) { try { $p.Stop(); $p.Close() } catch { Write-Verbose 'player already closed' } }
 }
 
@@ -2888,7 +2982,7 @@ function Show-Sound {
     $ui = $script:UI
     $q = Get-SelectedQuestion
     $has = [bool]($q -and $q.HasSound)
-    $ui.TxtSound.Text = if ($has) { [string][char]0x266A + '  ' + $q.SoundName } else { 'No sound clip. Drag a song here, or press Choose sound...' }
+    $ui.TxtSound.Text = if ($has) { [string][char]$(if ($q.HasVideo) { 0x25B6 } else { 0x266A }) + '  ' + $q.SoundName } else { 'No clip. Drag a song or a video here, or press Choose sound or video...' }
     $ui.TxtSound.Foreground = Get-Brush $(if ($has) { 'Ink' } else { 'Soft' })
     $ui.PanelClip.Visibility = if ($has) { 'Visible' } else { 'Collapsed' }
     foreach ($b in 'BtnPlayClip', 'BtnStopClip', 'BtnNoSound') { $ui[$b].IsEnabled = $has }
@@ -2900,17 +2994,24 @@ function Show-Sound {
 function Set-QuestionSound([string]$Path) {
     $q = Get-SelectedQuestion
     if (-not $q) { return }
-    if (-not [QuizMakerCore.Store]::IsSound($Path)) { Set-Status 'Only .mp3, .m4a, .wav, .wma, .aac and .flac sounds can be used.' 'Warn'; return }
-    $q.Sound = [QuizMakerCore.Store]::AddSound($Path)
-    $q.SoundName = [IO.Path]::GetFileName($Path)
+    if (-not [QuizMakerCore.Store]::IsClip($Path)) { Set-Status 'Only sounds (.mp3, .m4a, .wav, .wma, .aac, .flac) and videos (.mp4, .m4v, .mov, .wmv, .avi, .mkv, .webm) can be used.' 'Warn'; return }
+    Stop-Clip
+    $script:Window.Cursor = [Windows.Input.Cursors]::Wait
+    try {
+        $q.Sound = [QuizMakerCore.Store]::AddSound($Path)
+        $q.SoundName = [IO.Path]::GetFileName($Path)
+        $q.VideoStill = if ([QuizMakerCore.Store]::IsVideo($Path)) { [QuizMakerCore.Store]::AddVideoStill($Path) } else { $null }
+    } finally { $script:Window.Cursor = $null }
     Show-Sound
-    Set-Status 'Sound clip added. Set where it starts and how long it plays, and press Play to hear it.'
+    if (-not [QuizMakerCore.Store]::IsVideo($Path)) { Set-Status 'Sound clip added. Set where it starts and how long it plays, and press Play to hear it.' }
+    elseif ([QuizMakerCore.Store]::IsCastableVideo($Path)) { Set-Status 'Video clip added. Set where it starts and how long it plays, and press Play to see it.' }
+    else { Set-Status 'Video clip added. It plays on this PC; for a Chromecast, make it an .mp4 first (a video converter such as HandBrake can).' 'Warn' }
 }
 
 function Select-QuestionSound {
     $dlg = New-Object Microsoft.Win32.OpenFileDialog
-    $dlg.Title = 'Choose a song or sound for this question'
-    $dlg.Filter = 'Sounds (*.mp3, *.m4a, *.wav, *.wma, *.aac, *.flac)|*.mp3;*.m4a;*.wav;*.wma;*.aac;*.flac'
+    $dlg.Title = 'Choose a song, sound or video for this question'
+    $dlg.Filter = 'Sounds and videos|*.mp3;*.m4a;*.wav;*.wma;*.aac;*.flac;*.mp4;*.m4v;*.mov;*.wmv;*.avi;*.mkv;*.webm|Sounds (*.mp3, *.m4a, *.wav, *.wma, *.aac, *.flac)|*.mp3;*.m4a;*.wav;*.wma;*.aac;*.flac|Videos (*.mp4, *.m4v, *.mov, *.wmv, *.avi, *.mkv, *.webm)|*.mp4;*.m4v;*.mov;*.wmv;*.avi;*.mkv;*.webm'
     if ($dlg.ShowDialog($script:Window)) { Set-QuestionSound $dlg.FileName }
 }
 #endregion SOUND
@@ -2972,7 +3073,7 @@ function Show-NewQuizMenu {
     <# New quiz: a normal one, a picture quiz from a folder of pictures or a music quiz from a folder of songs. #>
     $menu = New-Object Windows.Controls.ContextMenu
     $menu.Resources = $script:Window.Resources
-    foreach ($pair in @(@('Normal quiz', 'Normal'), @('Picture quiz (from a folder of pictures)...', 'Picture'), @('Music quiz (from a folder of songs)...', 'Music'))) {
+    foreach ($pair in @(@('Normal quiz', 'Normal'), @('Picture quiz (from a folder of pictures)...', 'Picture'), @('Music quiz (from a folder of songs)...', 'Music'), @('Video quiz (from a folder of videos)...', 'Video'))) {
         $mi = New-Object Windows.Controls.MenuItem
         $mi.Header = $pair[0]; $mi.Tag = $pair[1]
         $mi.Add_Click({ $k = $this.Tag; if ($k -eq 'Normal') { Invoke-Safely { New-Quiz } } else { Invoke-Safely { Add-PictureQuiz -Kind $k } } })
@@ -3061,6 +3162,7 @@ function Get-FolderPictures([string]$Folder, [string]$Kind = 'Picture') {
     <# The pictures (or, for Music, the songs) in a folder, A to Z. #>
     $files = @(Get-ChildItem -LiteralPath $Folder -File -ErrorAction SilentlyContinue | Sort-Object Name)
     if ($Kind -eq 'Music') { return @($files | Where-Object { [QuizMakerCore.Store]::IsSound($_.Name) }) }
+    if ($Kind -eq 'Video') { return @($files | Where-Object { [QuizMakerCore.Store]::IsVideo($_.Name) }) }
     return @($files | Where-Object { [QuizMakerCore.Store]::IsPicture($_.Name) })
 }
 
@@ -3112,16 +3214,18 @@ STYLES
     $c = @{}
     foreach ($n in 'PrHead', 'PrNote', 'PrNameLabel', 'PrName', 'PrQuestionLabel', 'PrQuestion', 'PrClip', 'PrStart', 'PrLength', 'PrAnswers', 'PrExample', 'PrShuffle', 'PrGo', 'PrCancel') { $c[$n] = $w.FindName($n) }
     $music = $Kind -eq 'Music'
+    $video = $Kind -eq 'Video'
     $c.PrHead.Text = $Head
     $c.PrNote.Text = $Note
     $c.PrNote.Visibility = if ($Note) { 'Visible' } else { 'Collapsed' }
     $c.PrNameLabel.Text = $NameLabel
     $c.PrName.Text = $Name
-    $c.PrQuestionLabel.Text = if ($music) { 'The question for every song (can be left empty)' } else { 'The question for every picture (can be left empty)' }
-    $c.PrQuestion.Text = if ($music) { 'Name the song and the artist' } else { 'What is this?' }
-    $c.PrClip.Visibility = if ($music) { 'Visible' } else { 'Collapsed' }
+    $c.PrQuestionLabel.Text = if ($music) { 'The question for every song (can be left empty)' } elseif ($video) { 'The question for every video (can be left empty)' } else { 'The question for every picture (can be left empty)' }
+    $c.PrQuestion.Text = if ($music) { 'Name the song and the artist' } elseif ($video) { 'Name the film or TV show' } else { 'What is this?' }
+    $c.PrClip.Visibility = if ($music -or $video) { 'Visible' } else { 'Collapsed' }
+    if ($video) { $c.PrClip.Children[0].Text = 'Play each video from'; $c.PrStart.ToolTip = 'Minutes and seconds into each video, such as 0:30' }
     $c.PrLength.Add_PreviewTextInput({ param($s, $e) if ($e.Text -notmatch '^\d+$') { $e.Handled = $true } })
-    $c.PrAnswers.Content = if ($music) { "Use each song's artist and title as its answer (from its tags, or else its file name)" } else { "Use each picture's file name as its answer" }
+    $c.PrAnswers.Content = if ($music) { "Use each song's artist and title as its answer (from its tags, or else its file name)" } elseif ($video) { "Use each video's file name as its answer" } else { "Use each picture's file name as its answer" }
     $c.PrGo.Content = $GoText
     $ex = @($Examples | Select-Object -First 3 | ForEach-Object { "$($_.Name) gives `"$(if ($music) { Get-SongAnswer $_ } else { ConvertTo-AnswerName $_.Name })`"" })
     $c.PrExample.Text = ($ex -join "`n") + "`nYou can change any answer afterwards."
@@ -3156,6 +3260,13 @@ function New-PictureRound {
                 $q.SoundName = $p.Name
                 $q.SoundStart = $Options.Start
                 $q.SoundLength = $Options.Length
+            } elseif ($Options.Kind -eq 'Video') {
+                if ($Options.Answers) { $q.Answer = ConvertTo-AnswerName $p.Name }
+                $q.Sound = [QuizMakerCore.Store]::AddSound($p.FullName)
+                $q.SoundName = $p.Name
+                $q.SoundStart = $Options.Start
+                $q.SoundLength = $Options.Length
+                $q.VideoStill = [QuizMakerCore.Store]::AddVideoStill($p.FullName)
             } else {
                 if ($Options.Answers) { $q.Answer = ConvertTo-AnswerName $p.Name }
                 $q.Picture = [QuizMakerCore.Store]::AddPicture($p.FullName)
@@ -3172,15 +3283,16 @@ function Add-PictureRound {
     $quiz = $script:Quiz
     if (-not $quiz) { return }
     $music = $Kind -eq 'Music'
-    $what = if ($music) { 'song' } else { 'picture' }
+    $video = $Kind -eq 'Video'
+    $what = if ($music) { 'song' } elseif ($video) { 'video' } else { 'picture' }
     if (-not $Folder) { $Folder = Select-PictureFolder "Pick a folder of $($what)s for the round (each $what becomes a question)" }
     if (-not $Folder) { return }
     $pics = Get-FolderPictures $Folder $Kind
     if (-not $pics.Count) {
-        $types = if ($music) { '.mp3, .m4a, .wav, .wma, .aac or .flac songs' } else { 'pictures (.jpg, .png, .gif or .bmp)' }
+        $types = if ($music) { '.mp3, .m4a, .wav, .wma, .aac or .flac songs' } elseif ($video) { 'videos (.mp4, .m4v, .mov, .wmv, .avi, .mkv or .webm)' } else { 'pictures (.jpg, .png, .gif or .bmp)' }
         [void](Show-AppMessage "There are no $types in $Folder."); return
     }
-    $o = Show-PictureOptions -Title $(if ($music) { 'Music round' } else { 'Picture round' }) -Head "$($pics.Count) $what$(if ($pics.Count -ne 1) { 's' }) found in $(Split-Path -Leaf $Folder)" `
+    $o = Show-PictureOptions -Title $(if ($music) { 'Music round' } elseif ($video) { 'Video round' } else { 'Picture round' }) -Head "$($pics.Count) $what$(if ($pics.Count -ne 1) { 's' }) found in $(Split-Path -Leaf $Folder)" `
         -NameLabel 'Round name' -Name (Split-Path -Leaf $Folder) -Examples $pics -GoText 'Make the round' -Kind $Kind
     if (-not $o) { return }
     $script:PicSkipped = 0
@@ -3190,7 +3302,15 @@ function Add-PictureRound {
     Select-Item $script:UI.LstRounds $round
     $msg = "Made $($round.Title) with $($round.Questions.Count) $($what)s."
     if ($script:PicSkipped) { $msg += " $script:PicSkipped couldn't be read and were left out." }
+    if ($video) { $msg += Get-CastVideoNote $pics }
     Set-Status "$msg Check the answers: they come from the $(if ($music) { 'tags and file names' } else { 'file names' })."
+}
+
+function Get-CastVideoNote($Files) {
+    <# A note when some videos won't play on a Chromecast as they are. #>
+    $bad = @($Files | Where-Object { -not [QuizMakerCore.Store]::IsCastableVideo($_.Name) }).Count
+    if (-not $bad) { return '' }
+    return " $bad of them $(if ($bad -eq 1) { "isn't" } else { "aren't" }) .mp4, so won't play on a Chromecast until converted."
 }
 
 function Add-PictureQuiz {
@@ -3198,12 +3318,13 @@ function Add-PictureQuiz {
        the folder); files loose in the folder itself make a round of their own. #>
     param([string]$Folder, [string]$Kind = 'Picture')
     $music = $Kind -eq 'Music'
-    $what = if ($music) { 'song' } else { 'picture' }
+    $video = $Kind -eq 'Video'
+    $what = if ($music) { 'song' } elseif ($video) { 'video' } else { 'picture' }
     if (-not $Folder) { $Folder = Select-PictureFolder "Pick the folder of $($what)s for the quiz. Each folder of $($what)s inside it becomes a round." }
     if (-not $Folder) { return }
     $sets = @()
     $top = Get-FolderPictures $Folder $Kind
-    $loose = if ($music) { 'Songs' } else { 'Pictures' }
+    $loose = if ($music) { 'Songs' } elseif ($video) { 'Videos' } else { 'Pictures' }
     if ($top.Count) { $sets += , @($(if (@(Get-ChildItem -LiteralPath $Folder -Directory -ErrorAction SilentlyContinue).Count) { $loose } else { Split-Path -Leaf $Folder }), $top) }
     foreach ($sub in @(Get-ChildItem -LiteralPath $Folder -Directory -ErrorAction SilentlyContinue | Sort-Object Name)) {
         $p = Get-FolderPictures $sub.FullName $Kind
@@ -3212,7 +3333,7 @@ function Add-PictureQuiz {
     if (-not $sets.Count) { [void](Show-AppMessage "There are no $($what)s in $Folder or the folders inside it."); return }
     $total = ($sets | ForEach-Object { $_[1].Count } | Measure-Object -Sum).Sum
     $note = if ($sets.Count -gt 1) { 'Rounds: ' + (($sets | ForEach-Object { "$($_[0]) ($($_[1].Count))" }) -join ', ') } else { "One round. Folders of $($what)s inside the folder would each make a round of their own." }
-    $o = Show-PictureOptions -Title $(if ($music) { 'Music quiz' } else { 'Picture quiz' }) -Head "$total $($what)s in $($sets.Count) round$(if ($sets.Count -ne 1) { 's' }), from $(Split-Path -Leaf $Folder)" `
+    $o = Show-PictureOptions -Title $(if ($music) { 'Music quiz' } elseif ($video) { 'Video quiz' } else { 'Picture quiz' }) -Head "$total $($what)s in $($sets.Count) round$(if ($sets.Count -ne 1) { 's' }), from $(Split-Path -Leaf $Folder)" `
         -NameLabel 'Quiz title' -Name (Split-Path -Leaf $Folder) -Note $note -Examples $sets[0][1] -GoText 'Make the quiz' -Kind $Kind
     if (-not $o) { return }
     $script:PicSkipped = 0
@@ -3225,8 +3346,9 @@ function Add-PictureQuiz {
     [QuizMakerCore.Store]::Save($q)
     $script:Quizzes.Insert(0, $q)
     Select-Item $script:UI.LstQuizzes $q
-    $msg = "Made the $(if ($music) { 'music' } else { 'picture' }) quiz $($q.Name): $($q.Rounds.Count) round$(if ($q.Rounds.Count -ne 1) { 's' }), $($q.QuestionCount) $($what)s."
+    $msg = "Made the $(if ($music) { 'music' } elseif ($video) { 'video' } else { 'picture' }) quiz $($q.Name): $($q.Rounds.Count) round$(if ($q.Rounds.Count -ne 1) { 's' }), $($q.QuestionCount) $($what)s."
     if ($script:PicSkipped) { $msg += " $script:PicSkipped couldn't be read and were left out." }
+    if ($video) { $msg += Get-CastVideoNote @($sets | ForEach-Object { $_[1] }) }
     Set-Status "$msg Check the answers: they come from the $(if ($music) { 'tags and file names' } else { 'file names' })."
     Update-Buttons
 }
@@ -4081,7 +4203,7 @@ STYLES
       <ComboBoxItem Tag="None" Content="Not at all"/>
     </ComboBox>
     <CheckBox x:Name="NsScores" Content="Show the scores after each round's answers, and at the end" Margin="0,14,0,0"/>
-    <CheckBox x:Name="NsAuto" Content="Play sound clips when their question comes up (P plays one again)"/>
+    <CheckBox x:Name="NsAuto" Content="Play sound and video clips when their question comes up (P plays one again)"/>
     <TextBlock Text="Countdown for each question" Style="{StaticResource Label}" Margin="0,14,0,0"/>
     <ComboBox x:Name="NsTimer">
       <ComboBoxItem Tag="0" Content="None"/>
@@ -4263,6 +4385,7 @@ $script:NightXaml = @'
         <Border x:Name="NtBlank" Background="#000000" Visibility="Collapsed"/>
       </Grid>
     </Viewbox>
+    <Border x:Name="NtVideoBox" Background="#000000" Visibility="Collapsed"><Rectangle x:Name="NtVideo"/></Border>
   </Grid>
 </Window>
 '@
@@ -4274,38 +4397,45 @@ $script:CastPage = @'
 <html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Quiz night</title>
 <style>
   html, body { margin: 0; height: 100%; background: #0B0F2A; overflow: hidden; cursor: none; }
-  img { position: absolute; left: 0; top: 0; width: 100%; height: 100%; object-fit: contain; transition: opacity .35s; opacity: 0; }
+  img, video { position: absolute; left: 0; top: 0; width: 100%; height: 100%; object-fit: contain; transition: opacity .35s; opacity: 0; }
+  video { background: #000; }
 </style></head>
-<body><img id="a" alt=""><img id="b" alt=""><audio id="au" preload="auto"></audio>
+<body><img id="a" alt=""><img id="b" alt=""><video id="vd" preload="auto" playsinline></video><audio id="au" preload="auto"></audio>
 <script>
 var v = -1, front = 'a', soundId = null, fadeTimer = null, stopTimer = null;
-var au = document.getElementById('au');
+var au = document.getElementById('au'), vd = document.getElementById('vd'), md = au;
 function show(n) {
   var back = front === 'a' ? 'b' : 'a', img = document.getElementById(back);
   img.onload = function () { img.style.opacity = 1; document.getElementById(front).style.opacity = 0; front = back; };
   img.src = 'slide?v=' + n;
 }
+function hideVideo() { vd.style.opacity = 0; }
 function stopSound(fade) {
   clearTimeout(stopTimer); clearInterval(fadeTimer);
-  if (au.paused) return;
-  if (!fade) { au.pause(); return; }
+  var m = md;
+  if (m.paused) { hideVideo(); return; }
+  if (!fade) { m.pause(); hideVideo(); return; }
   fadeTimer = setInterval(function () {
-    au.volume = Math.max(0, au.volume - 0.1);
-    if (au.volume <= 0.01) { clearInterval(fadeTimer); au.pause(); }
+    m.volume = Math.max(0, m.volume - 0.1);
+    if (m.volume <= 0.01) { clearInterval(fadeTimer); m.pause(); hideVideo(); }
   }, 100);
 }
 function play(s) {
   stopSound(false);
-  au.volume = 1;
+  var m = s.video ? vd : au;
+  md = m;
+  m.volume = 1;
   var go = function () {
-    au.currentTime = s.start;
-    var p = au.play();
+    m.currentTime = s.start;
+    if (s.video) vd.style.opacity = 1;
+    var p = m.play();
     if (p && p.catch) p.catch(function () {});
     if (s.len > 0) stopTimer = setTimeout(function () { stopSound(true); }, s.len * 1000);
   };
-  au.onloadedmetadata = function () { au.onloadedmetadata = null; go(); };
-  au.src = s.url;
-  au.load();
+  m.onloadedmetadata = function () { m.onloadedmetadata = null; go(); };
+  m.onended = function () { if (md === m) stopSound(false); };
+  m.src = s.url;
+  m.load();
 }
 function poll() {
   var x = new XMLHttpRequest();
@@ -4382,7 +4512,10 @@ function Start-QuizNight {
     $nw.Title = "$($quiz.Name) - Quiz night"
     $nw.Icon = $script:Window.Icon
     $n = @{}
-    foreach ($name in 'NtCount', 'NtTop', 'NtTimerBox', 'NtTimer', 'NtMain', 'NtBadge', 'NtBadgeText', 'NtKicker', 'NtBig', 'NtNote', 'NtPic', 'NtAnswerBox', 'NtAnswer', 'NtSmall', 'NtScores', 'NtHint', 'NtBlank') { $n[$name] = $nw.FindName($name) }
+    foreach ($name in 'NtCount', 'NtTop', 'NtTimerBox', 'NtTimer', 'NtMain', 'NtBadge', 'NtBadgeText', 'NtKicker', 'NtBig', 'NtNote', 'NtPic', 'NtAnswerBox', 'NtAnswer', 'NtSmall', 'NtScores', 'NtHint', 'NtBlank', 'NtVideoBox', 'NtVideo') { $n[$name] = $nw.FindName($name) }
+    # Videos on this PC's screen fill the quiz night window (on a Chromecast the TV shows them).
+    $editorVideo = $script:VideoTarget
+    if (-not $cast) { $script:VideoTarget = @{ Box = $n.NtVideoBox; Rect = $n.NtVideo } }
 
     # Placed on the chosen screen, then maximised there (so it fills it at any scaling).
     # Screen positions are in pixels; WPF places windows in its own units (pixels / scaling).
@@ -4424,7 +4557,7 @@ function Start-QuizNight {
         if ($cast) {
             $script:CastPlayId++
             $inv = [Globalization.CultureInfo]::InvariantCulture
-            $json = '{{"url":"sound/{0}","start":{1},"len":{2},"id":{3}}}' -f [Uri]::EscapeDataString($Question.Sound), $Question.SoundStart.ToString($inv), $Question.SoundLength, $script:CastPlayId
+            $json = '{{"url":"sound/{0}","start":{1},"len":{2},"id":{3},"video":{4}}}' -f [Uri]::EscapeDataString($Question.Sound), $Question.SoundStart.ToString($inv), $Question.SoundLength, $script:CastPlayId, $(if ($Question.HasVideo) { 'true' } else { 'false' })
             [QuizMakerCore.CastServer]::SetSound($json)
         } else { [void](Start-Clip $Question) }
     }
@@ -4504,7 +4637,10 @@ function Start-QuizNight {
                     $n.NtPic.MaxHeight = if ($sl.Kind -eq 'Answer') { 330 } elseif ($text) { 470 } else { 600 }
                 }
                 if ($q.Points -ne 1) { & $setText $n.NtSmall "$($q.Points) points" }
-                if ($q.HasSound -and -not $q.HasPicture -and $sl.Kind -eq 'Question') { $n.NtNote.Visibility = 'Visible' }
+                if ($q.HasSound -and -not $q.HasPicture -and $sl.Kind -eq 'Question') {
+                    $n.NtNote.Text = [string][char]$(if ($q.HasVideo) { 0xE714 } else { 0xE8D6 })
+                    $n.NtNote.Visibility = 'Visible'
+                }
                 if ($q.HasSound -and $sl.Kind -eq 'Question' -and $s.NightAutoPlay) { & $startClip $q }
                 if ($sl.Kind -eq 'Answer') {
                     $n.NtCount.Text = "Answer $($q.Number) of $($r.Questions.Count)"
@@ -4582,6 +4718,7 @@ function Start-QuizNight {
     }
     $blank = {
         $state.Blank = -not $state.Blank
+        if ($state.Blank -and $slides[$state.Index].Question -and $slides[$state.Index].Question.HasVideo) { & $stopClip }
         $n.NtBlank.Visibility = if ($state.Blank) { 'Visible' } else { 'Collapsed' }
         & $capture
     }
@@ -4685,6 +4822,8 @@ function Start-QuizNight {
     $script:Window.WindowState = 'Minimized'
     try { [void]$nw.ShowDialog() }
     finally {
+        Stop-Clip
+        $script:VideoTarget = $editorVideo
         $script:Window.WindowState = $mainState; $script:Window.Activate() | Out-Null
         $script:Night = $null
     }
@@ -4711,11 +4850,12 @@ try {
     $ui = @{}
     foreach ($n in 'ImgLogo', 'BtnBank', 'BtnScores', 'BtnSheets', 'BtnNight', 'BtnSettings', 'BtnLook', 'BtnHelp', 'BtnAbout', 'TxtStatus',
                    'TxtFind', 'TxtFindHint', 'BtnNew', 'BtnImport', 'BtnCopy', 'BtnDelete', 'TxtNoQuizzes', 'LstQuizzes',
-                   'TxtPickQuiz', 'PanelQuiz', 'TxtTitle', 'TxtDate', 'BtnCalendar', 'PopCalendar', 'CalDate', 'BtnToday', 'BtnNoDate', 'TxtDateNote', 'TxtTeams', 'BtnAddRound', 'BtnPicRound', 'BtnMusicRound', 'BtnRoundUp', 'BtnRoundDown', 'BtnDelRound', 'LstRounds',
+                   'TxtPickQuiz', 'PanelQuiz', 'TxtTitle', 'TxtDate', 'BtnCalendar', 'PopCalendar', 'CalDate', 'BtnToday', 'BtnNoDate', 'TxtDateNote', 'TxtTeams', 'BtnAddRound', 'BtnPicRound', 'BtnMusicRound', 'BtnVideoRound', 'BtnRoundUp', 'BtnRoundDown', 'BtnDelRound', 'LstRounds',
                    'TxtPickRound', 'PanelRound', 'TxtRoundNo', 'TxtRoundName', 'TxtRoundSummary', 'BtnAddQ', 'BtnFromBank', 'BtnQUp', 'BtnQDown', 'BtnMoveTo', 'BtnShuffle', 'BtnDelQ',
                    'TxtNoQuestions', 'LstQuestions', 'TxtPickQuestion', 'PanelQuestion', 'TxtQNo', 'TxtQ', 'TxtA', 'TxtPoints', 'TxtNotes', 'PicDrop', 'TxtNoPic', 'ImgPic',
-                   'BtnPic', 'BtnPaste', 'BtnNoPic', 'SoundDrop', 'TxtSound', 'PanelClip', 'TxtClipStart', 'TxtClipLen', 'BtnSound', 'BtnPlayClip', 'BtnStopClip', 'BtnNoSound') { $ui[$n] = $window.FindName($n) }
+                   'BtnPic', 'BtnPaste', 'BtnNoPic', 'SoundDrop', 'TxtSound', 'PanelClip', 'TxtClipStart', 'TxtClipLen', 'BtnSound', 'BtnPlayClip', 'BtnStopClip', 'BtnNoSound', 'VidBox', 'VidRect') { $ui[$n] = $window.FindName($n) }
     $script:UI = $ui
+    $script:VideoTarget = @{ Box = $ui.VidBox; Rect = $ui.VidRect }
     $ui.ImgLogo.Source = Get-AssetImage 'Quiz-Maker.png'
 
     # Saved a moment after typing stops.
@@ -4786,6 +4926,7 @@ try {
     $ui.BtnAddRound.Add_Click({ Invoke-Safely { Add-Round } })
     $ui.BtnPicRound.Add_Click({ Invoke-Safely { Add-PictureRound } })
     $ui.BtnMusicRound.Add_Click({ Invoke-Safely { Add-PictureRound -Kind Music } })
+    $ui.BtnVideoRound.Add_Click({ Invoke-Safely { Add-PictureRound -Kind Video } })
     $ui.BtnRoundUp.Add_Click({ Invoke-Safely { Move-Round -1 } })
     $ui.BtnRoundDown.Add_Click({ Invoke-Safely { Move-Round 1 } })
     $ui.BtnDelRound.Add_Click({ Invoke-Safely { Remove-Round } })
@@ -4816,7 +4957,7 @@ try {
     $ui.BtnPaste.Add_Click({ Invoke-Safely { Copy-ClipboardPicture } })
     $ui.BtnNoPic.Add_Click({ $q = Get-SelectedQuestion; if ($q) { $q.Picture = $null; Show-Picture; Set-Status 'Picture taken off the question.' } })
     $ui.BtnSound.Add_Click({ Invoke-Safely { Select-QuestionSound } })
-    $ui.BtnNoSound.Add_Click({ $q = Get-SelectedQuestion; if ($q) { Stop-Clip; $q.Sound = $null; $q.SoundName = $null; Show-Sound; Set-Status 'Sound clip taken off the question.' } })
+    $ui.BtnNoSound.Add_Click({ $q = Get-SelectedQuestion; if ($q) { Stop-Clip; $q.Sound = $null; $q.SoundName = $null; $q.VideoStill = $null; Show-Sound; Set-Status 'Clip taken off the question.' } })
     $ui.BtnPlayClip.Add_Click({ Invoke-Safely { [void](Start-Clip (Get-SelectedQuestion)) } })
     $ui.BtnStopClip.Add_Click({ Stop-Clip })
     $ui.TxtClipStart.Add_TextChanged({
