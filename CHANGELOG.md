@@ -6,6 +6,11 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [1.05] - 2026-12-25
+
+### Added
+- **Clear** button beside the Find a quiz box (Esc does the same) and beside the Question bank search box.
+
 ## [1.04] - 2026-12-13
 
 ### Changed

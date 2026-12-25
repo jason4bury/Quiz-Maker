@@ -26,7 +26,7 @@ $ErrorActionPreference = 'Stop'
 # The version lives here and in CHANGELOG.md; Build.cmd stops if they disagree.
 # Two-digit minor: 1.00, 1.01 ... 1.10. The release folder is "Quiz Maker v<version>".
 $script:AppName     = 'Quiz Maker'
-$script:AppVersion  = '1.04'
+$script:AppVersion  = '1.05'
 $script:Description = 'PowerShell/WPF tool for writing quizzes, printing question and answer sheets in Word and running a quiz night'
 $script:Copyright   = 'Copyright (c) 2026 Jason Rhodes'
 $script:RepoUrl     = 'https://github.com/jason4bury/Quiz-Maker'
@@ -2588,7 +2588,7 @@ WHAT IT DOES
 Quiz Maker is for writing quizzes, the pub-quiz kind: rounds of questions with their answers. It makes the Word documents you print (the questions, the answers for the quizmaster, answer sheets for the teams and a score sheet) and shows the quiz on a TV or second screen on the night.
 
 1. MAKE A QUIZ
-New quiz... then Normal quiz starts one. Give it a title and the date of the night: type it, or press the calendar button beside it and click the day (Today and No date are there too). The date can stay empty. Team names are optional: one per line, or separated by commas. They go on the score sheet and the scores screen.
+New quiz... then Normal quiz starts one. Give it a title and the date of the night: type it, or press the calendar button beside it and click the day (Today and No date are there too). The date can stay empty. Team names are optional: one per line, or separated by commas. They go on the score sheet and the scores screen. Find a quiz, above the list of quizzes, finds one by its title; Clear (or Esc) empties it.
 
 2. ROUNDS
 Add round makes a round. Give it a name (General Knowledge, Music, Picture Round ...) in the box above its questions. The arrows move a round up or down; Delete round takes it out (Undo in the status bar puts it back).
@@ -2617,7 +2617,7 @@ WARNINGS
 A question in amber was asked before: twice in the same quiz, or in another quiz within the last 12 months of this one (by its date; the number of months is in Settings). Capitals, spaces and punctuation don't matter when comparing.
 
 QUESTION BANK
-Question bank lists every question in all your quizzes. Search it by any words in the question, the answer, the quiz or the round. Pick one or more (Ctrl or Shift + click) and press Add to round, or double-click one, to copy them into the round you picked. Pick at random adds so many questions at random from the ones shown, leaving out any asked in the last 12 months. "Hide this quiz's questions" and "Hide recently asked" narrow the list.
+Question bank lists every question in all your quizzes. Search it by any words in the question, the answer, the quiz or the round. Pick one or more (Ctrl or Shift + click) and press Add to round, or double-click one, to copy them into the round you picked. Pick at random adds so many questions at random from the ones shown, leaving out any asked in the last 12 months. "Hide this quiz's questions" and "Hide recently asked" narrow the list. Clear empties the search box.
 
 4. WORD SHEETS
 Word sheets... makes the Word documents (.docx). Each quiz gets a folder of its own, named after the quiz, inside the folder you choose (Documents\Quizzes at first), so quizzes never mix. Pick which:
@@ -2772,11 +2772,13 @@ STYLES
         <DockPanel Margin="12">
           <TextBlock DockPanel.Dock="Top" Text="Quizzes" Style="{StaticResource Head}" Margin="4,2,0,10"/>
           <Grid DockPanel.Dock="Top" Margin="0,0,0,8">
+            <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
             <TextBox x:Name="TxtFind" Height="32" ToolTip="Find a quiz by its title"/>
             <StackPanel x:Name="TxtFindHint" Orientation="Horizontal" Margin="11,0,0,0" VerticalAlignment="Center" IsHitTestVisible="False">
               <TextBlock Text="&#xE721;" FontFamily="Segoe MDL2 Assets" FontSize="12" Foreground="{Soft}" VerticalAlignment="Center" Margin="0,1,8,0"/>
               <TextBlock Text="Find a quiz" Foreground="{Soft}" VerticalAlignment="Center"/>
             </StackPanel>
+            <Button x:Name="BtnClearFind" Grid.Column="1" Content="Clear" Style="{StaticResource Small}" Height="32" Margin="8,0,0,0" IsEnabled="False" ToolTip="Empty the find box"/>
           </Grid>
           <WrapPanel DockPanel.Dock="Bottom" Margin="0,8,0,0">
             <Button x:Name="BtnNew" Content="New quiz..." Style="{StaticResource Small}" Margin="0,0,6,6" ToolTip="A normal quiz, or a picture or music quiz made from a folder of pictures or songs"/>
@@ -4048,11 +4050,13 @@ STYLES
       <TextBlock Text="Question bank" Style="{StaticResource Head}" FontSize="17"/>
     </DockPanel>
     <Grid DockPanel.Dock="Top" Margin="0,12,0,0">
+      <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
       <TextBox x:Name="BkFind" Height="34"/>
       <StackPanel x:Name="BkHint" Orientation="Horizontal" Margin="11,0,0,0" VerticalAlignment="Center" IsHitTestVisible="False">
         <TextBlock Text="&#xE721;" FontFamily="Segoe MDL2 Assets" FontSize="12" Foreground="{Soft}" VerticalAlignment="Center" Margin="0,1,8,0"/>
         <TextBlock Text="Search questions, answers, quizzes and rounds" Foreground="{Soft}" VerticalAlignment="Center"/>
       </StackPanel>
+      <Button x:Name="BkClearFind" Grid.Column="1" Content="Clear" Style="{StaticResource Small}" Height="34" Margin="8,0,0,0" IsEnabled="False" ToolTip="Empty the search box"/>
     </Grid>
     <WrapPanel DockPanel.Dock="Top" Margin="0,4,0,8">
       <CheckBox x:Name="BkHideThis" Content="Hide this quiz's questions" Margin="0,8,20,0"/>
@@ -4096,7 +4100,7 @@ STYLES
     $w = New-XamlWindow $x $script:Window
     $w.Title = 'Question bank'
     $c = @{}
-    foreach ($n in 'BkCount', 'BkFind', 'BkHint', 'BkHideThis', 'BkHideRecent', 'BkAdd', 'BkClose', 'BkRandom', 'BkHowMany', 'BkNote', 'BkEmpty', 'BkList') { $c[$n] = $w.FindName($n) }
+    foreach ($n in 'BkCount', 'BkFind', 'BkClearFind', 'BkHint', 'BkHideThis', 'BkHideRecent', 'BkAdd', 'BkClose', 'BkRandom', 'BkHowMany', 'BkNote', 'BkEmpty', 'BkList') { $c[$n] = $w.FindName($n) }
     $months = [int]$script:Settings.RecentMonths
     $c.BkHideRecent.Content = if ($months -gt 0) { "Hide ones asked in the last $months months" } else { 'Hide ones asked before' }
     $c.BkHideThis.IsChecked = $true
@@ -4129,7 +4133,8 @@ STYLES
     $typing = New-Object Windows.Threading.DispatcherTimer
     $typing.Interval = [TimeSpan]::FromMilliseconds(220)
     $typing.Add_Tick({ $typing.Stop(); & $filter })
-    $c.BkFind.Add_TextChanged({ $c.BkHint.Visibility = if ($c.BkFind.Text) { 'Collapsed' } else { 'Visible' }; $typing.Stop(); $typing.Start() })
+    $c.BkFind.Add_TextChanged({ $c.BkHint.Visibility = if ($c.BkFind.Text) { 'Collapsed' } else { 'Visible' }; $c.BkClearFind.IsEnabled = [bool]$c.BkFind.Text; $typing.Stop(); $typing.Start() })
+    $c.BkClearFind.Add_Click({ $c.BkFind.Clear(); [void]$c.BkFind.Focus() })
     $c.BkHideThis.Add_Click({ & $filter }); $c.BkHideRecent.Add_Click({ & $filter })
     $c.BkList.Add_SelectionChanged({
         $n = $c.BkList.SelectedItems.Count
@@ -5001,7 +5006,7 @@ try {
     if ($icon) { $window.Icon = $icon }
     $ui = @{}
     foreach ($n in 'ImgLogo', 'BtnBank', 'BtnScores', 'BtnSheets', 'BtnNight', 'BtnSettings', 'BtnLook', 'BtnHelp', 'BtnAbout', 'TxtStatus',
-                   'TxtFind', 'TxtFindHint', 'BtnNew', 'BtnImport', 'BtnCopy', 'BtnDelete', 'TxtNoQuizzes', 'LstQuizzes',
+                   'TxtFind', 'TxtFindHint', 'BtnClearFind', 'BtnNew', 'BtnImport', 'BtnCopy', 'BtnDelete', 'TxtNoQuizzes', 'LstQuizzes',
                    'TxtPickQuiz', 'PanelQuiz', 'TxtTitle', 'TxtDate', 'BtnCalendar', 'PopCalendar', 'CalDate', 'BtnToday', 'BtnNoDate', 'TxtDateNote', 'TxtTeams', 'BtnAddRound', 'BtnPicRound', 'BtnMusicRound', 'BtnVideoRound', 'BtnRoundUp', 'BtnRoundDown', 'BtnDelRound', 'LstRounds',
                    'TxtPickRound', 'PanelRound', 'TxtRoundNo', 'TxtRoundName', 'TxtRoundSummary', 'BtnAddQ', 'BtnFromBank', 'BtnQUp', 'BtnQDown', 'BtnMoveTo', 'BtnShuffle', 'BtnDelQ',
                    'TxtNoQuestions', 'LstQuestions', 'TxtPickQuestion', 'PanelQuestion', 'TxtQNo', 'TxtQ', 'TxtA', 'TxtPoints', 'TxtNotes', 'PicDrop', 'TxtNoPic', 'ImgPic',
@@ -5026,8 +5031,11 @@ try {
     }
     $ui.TxtFind.Add_TextChanged({
         $ui.TxtFindHint.Visibility = if ($ui.TxtFind.Text) { 'Collapsed' } else { 'Visible' }
+        $ui.BtnClearFind.IsEnabled = [bool]$ui.TxtFind.Text
         $view.Refresh()
     })
+    $ui.BtnClearFind.Add_Click({ $ui.TxtFind.Clear(); [void]$ui.TxtFind.Focus() })
+    $ui.TxtFind.Add_PreviewKeyDown({ param($s, $e) if ($e.Key -eq 'Escape' -and $ui.TxtFind.Text) { $e.Handled = $true; $ui.TxtFind.Clear() } })
 
     $setLook = { $ui.BtnLook.Content = switch ($script:Settings.Look) { 'Dark' { 'Look: Dark' } 'System' { 'Look: Auto' } default { 'Look: Light' } } }
     & $setLook
