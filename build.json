@@ -8,6 +8,17 @@
   "Release": {
     "Files": {
       "Quiz-Maker.ps1": "src\\Quiz-Maker.ps1",
+      "parts\\01-Folder-picker-helpers-and-look.ps1": "src\\parts\\01-Folder-picker-helpers-and-look.ps1",
+      "parts\\02-Messages-and-About.ps1": "src\\parts\\02-Messages-and-About.ps1",
+      "parts\\03-Quiz-core-CSharp.ps1": "src\\parts\\03-Quiz-core-CSharp.ps1",
+      "parts\\04-Help-and-main-window.ps1": "src\\parts\\04-Help-and-main-window.ps1",
+      "parts\\05-Sound-clips.ps1": "src\\parts\\05-Sound-clips.ps1",
+      "parts\\06-Editing-and-Settings.ps1": "src\\parts\\06-Editing-and-Settings.ps1",
+      "parts\\07-Word-sheets.ps1": "src\\parts\\07-Word-sheets.ps1",
+      "parts\\08-Word-import.ps1": "src\\parts\\08-Word-import.ps1",
+      "parts\\09-Question-bank.ps1": "src\\parts\\09-Question-bank.ps1",
+      "parts\\10-Scores.ps1": "src\\parts\\10-Scores.ps1",
+      "parts\\11-Quiz-night.ps1": "src\\parts\\11-Quiz-night.ps1",
       "New-QuizMakerShortcut.ps1": "src\\New-QuizMakerShortcut.ps1",
       "Quiz Maker.cmd": "release\\Quiz Maker.cmd",
       "assets\\Quiz-Maker.ico": "assets\\Quiz-Maker.ico",
