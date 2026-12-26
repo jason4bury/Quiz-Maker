@@ -180,7 +180,7 @@ function Get-PictureImage {
         if ($DecodeWidth -gt 0) { $img.DecodePixelWidth = $DecodeWidth }
         $img.EndInit(); $img.Freeze()
         return $img
-    } catch { return $null }
+    } catch { Write-AppLog "Couldn't read the picture $(): $($_.Exception.Message)"; return $null }
 }
 
 function Get-AppSetting {
@@ -224,7 +224,7 @@ function Test-DarkLook {
         'Dark' { return $true }
         'System' {
             try { return ([int](Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize' -Name AppsUseLightTheme -ErrorAction Stop).AppsUseLightTheme -eq 0) }
-            catch { return $false }
+            catch { return $false }   # setting not there (older Windows): use the light look
         }
         default { return $false }
     }

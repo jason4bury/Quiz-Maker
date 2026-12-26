@@ -6,6 +6,14 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [1.06] - 2026-12-26
+
+### Changed
+- The script is now split into smaller parts (in `src\parts`), which makes it easier to look after. Nothing changes in how it works.
+
+### Fixed
+- If a question's picture can't be read, Quiz Maker now writes that in its log instead of just leaving the picture blank without a word. Nothing else changes in what you see.
+
 ## [1.05] - 2026-12-25
 
 ### Added

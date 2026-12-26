@@ -266,7 +266,7 @@ function play(s) {
     m.currentTime = s.start;
     if (s.video) vd.style.opacity = 1;
     var p = m.play();
-    if (p && p.catch) p.catch(function () {});
+    if (p && p.catch) p.catch(function () {});   // the TV may refuse to start sound by itself; nothing more to do
     if (s.len > 0) stopTimer = setTimeout(function () { stopSound(true); }, s.len * 1000);
   };
   m.onloadedmetadata = function () { m.onloadedmetadata = null; go(); };
@@ -284,7 +284,7 @@ function poll() {
       if (st.v !== v) { v = st.v; show(v); }
       var id = st.sound ? st.sound.id : null;
       if (id !== soundId) { soundId = id; if (st.sound) play(st.sound); else stopSound(true); }
-    } catch (e) {}
+    } catch (e) { /* a half-received answer: the next poll tries again */ }
     setTimeout(poll, 250);
   };
   x.onerror = x.ontimeout = function () { setTimeout(poll, 1000); };
@@ -357,7 +357,7 @@ function Start-QuizNight {
     # Placed on the chosen screen, then maximised there (so it fills it at any scaling).
     # Screen positions are in pixels; WPF places windows in its own units (pixels / scaling).
     $scale = 1.0
-    try { $scale = [Windows.PresentationSource]::FromVisual($script:Window).CompositionTarget.TransformFromDevice.M11 } catch { $scale = 1.0 }
+    try { $scale = [Windows.PresentationSource]::FromVisual($script:Window).CompositionTarget.TransformFromDevice.M11 } catch { $scale = 1.0 }   # window not on screen yet: assume 100% scaling
     $b = $target.Screen.Bounds
     $nw.WindowStartupLocation = 'Manual'
     if ($cast) {

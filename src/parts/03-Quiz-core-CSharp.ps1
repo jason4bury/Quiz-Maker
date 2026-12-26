@@ -416,7 +416,7 @@ public static class Store {
                 b.Save(ms, System.Drawing.Imaging.ImageFormat.Jpeg);
                 return AddPicture(ms.ToArray(), ".jpg");
             }
-        } catch { return null; }
+        } catch { return null; }   // no still from Windows for this video: the question just has no picture
         finally { if (hbm != IntPtr.Zero) DeleteObject(hbm); }
     }
 
@@ -472,7 +472,7 @@ public static class Store {
                     }
                 }
             }
-        } catch { }
+        } catch { /* tags can't be read: no artist or title from them */ }
         if (artist != null && artist.Trim().Length == 0) artist = null;
         if (title != null && title.Trim().Length == 0) title = null;
         return new[] { artist == null ? null : artist.Trim(), title == null ? null : title.Trim() };
@@ -769,7 +769,7 @@ public class Docx {
         try {
             using (FileStream fs = File.OpenRead(path))
             using (System.Drawing.Image img = System.Drawing.Image.FromStream(fs, false, false)) { pw = img.Width; ph = img.Height; }
-        } catch { return ""; }
+        } catch { return ""; }   // a picture that can't be read is left off the sheet
         if (pw <= 0 || ph <= 0) return "";
         double scale = Math.Min((double)maxW / pw, (double)maxH / ph);
         long cx = (long)(pw * scale * 635), cy = (long)(ph * scale * 635);   // twips to EMU
@@ -1263,7 +1263,7 @@ public static class Importer {
         };
         Action<Question, List<KeyValuePair<byte[], string>>> givePicture = (q, imgs) => {
             if (imgs.Count == 0 || q.HasPicture) return;
-            try { q.Picture = Store.AddPicture(imgs[0].Key, imgs[0].Value); res.Pictures++; } catch { }
+            try { q.Picture = Store.AddPicture(imgs[0].Key, imgs[0].Value); res.Pictures++; } catch { /* a picture Word holds that can't be read is left off; the question still comes in */ }
         };
 
         for (int i = 0; i < ps.Count; i++) {
@@ -1449,7 +1449,7 @@ public static class CastServer {
                 System.Threading.Thread t = new System.Threading.Thread(Loop);
                 t.IsBackground = true; t.Start();
                 return p;
-            } catch (System.Net.Sockets.SocketException) { }
+            } catch (System.Net.Sockets.SocketException) { /* port in use: try the next one */ }
         }
         throw new InvalidOperationException("No free network port was found for casting.");
     }
@@ -1457,7 +1457,7 @@ public static class CastServer {
     public static void Stop() {
         System.Net.Sockets.TcpListener l = listener;
         listener = null;
-        if (l != null) try { l.Stop(); } catch { }
+        if (l != null) try { l.Stop(); } catch { /* best effort: already stopped */ }
     }
 
     public static void SetSlide(byte[] jpeg) { lock (gate) { slide = jpeg; version++; } }
@@ -1469,7 +1469,7 @@ public static class CastServer {
             System.Net.Sockets.TcpListener l = listener;
             if (l == null) return;
             System.Net.Sockets.TcpClient c;
-            try { c = l.AcceptTcpClient(); } catch { return; }
+            try { c = l.AcceptTcpClient(); } catch { return; }   // the listener was stopped: end the loop
             System.Threading.ThreadPool.QueueUserWorkItem(o => { try { Serve((System.Net.Sockets.TcpClient)o); } catch (Exception e) { LastError = e.Message; } }, c);
         }
     }
@@ -1621,7 +1621,7 @@ public static class CastClient {
         Searching = true; Found = null;
         System.Threading.Thread t = new System.Threading.Thread(() => {
             List<CastDevice> r;
-            try { r = Discover(ms); } catch { r = new List<CastDevice>(); }
+            try { r = Discover(ms); } catch { r = new List<CastDevice>(); }   // search failed: shown as no Chromecasts found
             Found = r; Searching = false;
         });
         t.IsBackground = true; t.Start();
@@ -1646,7 +1646,7 @@ public static class CastClient {
                     byte[] q = Query("_googlecast._tcp.local");
                     u.Send(q, q.Length, new System.Net.IPEndPoint(System.Net.IPAddress.Parse("224.0.0.251"), 5353));
                     sockets.Add(u);
-                } catch { }
+                } catch { /* this network card can't send the search: the others still do */ }
             }
         }
         DateTime end = DateTime.Now.AddMilliseconds(ms);
@@ -1657,11 +1657,11 @@ public static class CastClient {
                     System.Net.IPEndPoint from = new System.Net.IPEndPoint(System.Net.IPAddress.Any, 0);
                     byte[] b = u.Receive(ref from);
                     Parse(b, from.Address.ToString(), hostIp, instHost, instPort, instTxt);
-                } catch { }
+                } catch { /* a reply that can't be read is skipped (polled every 30 ms, so not logged) */ }
             }
             System.Threading.Thread.Sleep(30);
         }
-        foreach (System.Net.Sockets.UdpClient u in sockets) try { u.Close(); } catch { }
+        foreach (System.Net.Sockets.UdpClient u in sockets) try { u.Close(); } catch { /* best effort: closing */ }
         foreach (KeyValuePair<string, string> kv in instHost) {
             string inst = kv.Key, ip;
             if (!hostIp.TryGetValue(kv.Value.ToLowerInvariant(), out ip)) { if (!hostIp.TryGetValue("from:" + inst, out ip)) continue; }
@@ -1830,11 +1830,11 @@ public static class CastClient {
                     if (m == null) break;
                     if (m[0] == HeartNs && m[2].Contains("\"PING\"")) Send("sender-0", "receiver-0", HeartNs, "{\"type\":\"PONG\"}");
                 }
-            } catch { }
+            } catch { /* connection dropped: Status says so below */ }
             Status = "Disconnected";
         });
         rt.IsBackground = true; rt.Start();
-        heart = new System.Threading.Timer(o => { try { Send("sender-0", "receiver-0", HeartNs, "{\"type\":\"PING\"}"); } catch { } }, null, 5000, 5000);
+        heart = new System.Threading.Timer(o => { try { Send("sender-0", "receiver-0", HeartNs, "{\"type\":\"PING\"}"); } catch { /* connection gone: the reader marks it Disconnected */ } }, null, 5000, 5000);
     }
 
     /// <summary>Stops the page on the TV (back to its usual screen) and closes the connection.</summary>
@@ -1842,15 +1842,15 @@ public static class CastClient {
         try {
             if (ssl != null && appSession != null)
                 Send("sender-0", "receiver-0", RecvNs, "{\"type\":\"STOP\",\"sessionId\":\"" + appSession + "\",\"requestId\":" + (requestId++) + "}");
-        } catch { }
+        } catch { /* best effort: the TV may already have gone */ }
         Close();
     }
 
     public static void Close() {
         if (heart != null) { heart.Dispose(); heart = null; }
         System.Net.Security.SslStream s = ssl; ssl = null;
-        if (s != null) try { s.Close(); } catch { }
-        if (tcp != null) try { tcp.Close(); } catch { }
+        if (s != null) try { s.Close(); } catch { /* best effort: closing */ }
+        if (tcp != null) try { tcp.Close(); } catch { /* best effort: closing */ }
         tcp = null;
         Status = "";
     }
