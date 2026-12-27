@@ -2,42 +2,54 @@
 #  Help
 # ---------------------------------------------------------------------------
 $script:HelpText = @'
-WHAT IT DOES
+=== Getting started
+## What it does
 Quiz Maker is for writing quizzes, the pub-quiz kind: rounds of questions with their answers. It makes the Word documents you print (the questions, the answers for the quizmaster, answer sheets for the teams and a score sheet) and shows the quiz on a TV or second screen on the night.
-
-1. MAKE A QUIZ
+## 1. Make a quiz
 New quiz... then Normal quiz starts one. Give it a title and the date of the night: type it, or press the calendar button beside it and click the day (Today and No date are there too). The date can stay empty. Team names are optional: one per line, or separated by commas. They go on the score sheet and the scores screen. Find a quiz, above the list of quizzes, finds one by its title; Clear (or Esc) empties it.
-
-2. ROUNDS
+## 2. Rounds
 Add round makes a round. Give it a name (General Knowledge, Music, Picture Round ...) in the box above its questions. The arrows move a round up or down; Delete round takes it out (Undo in the status bar puts it back).
-
-3. QUESTIONS
+## 3. Questions
 Add question adds one to the round you picked, after the question you picked. Type the question and its answer on the right; everything is saved as you type. Points is what the question is worth (1 unless you change it). Notes for the quizmaster are only shown on the answer sheet and the quizmaster's screen, such as "accept Holland".
 - Move a question with the arrows (or Alt + Up and Alt + Down), or to another round with Move to round.
 - Shuffle mixes up the order of the round you picked.
 - Delete (or the Delete key) takes a question out. Undo in the status bar puts it back.
 
-MUSIC QUESTIONS
-Choose sound... adds a song or sound to a question (.mp3, .m4a, .wav, .wma, .aac or .flac), or drag one onto the sound box. Start at is how far into the song the clip begins (such as 1:05, for the chorus) and Play for is how many seconds it plays (0 plays to the end); it fades out at the end. The play and stop buttons let you hear it. On quiz night the clip plays when its question comes up, and P plays it again.
+=== Music and video
+## Music questions
+Choose sound... adds a song or sound to a question (.mp3, .m4a, .wav, .wma, .aac or .flac), or drag one onto the sound box.
+- Start at is how far into the song the clip begins (such as 1:05, for the chorus).
+- Play for is how many seconds it plays (0 plays to the end); it fades out at the end.
+- The play and stop buttons let you hear it. On quiz night the clip plays when its question comes up, and P plays it again.
 Music round... makes a whole round from a folder of songs: one question per song, a clip of each from the same point for the same number of seconds, and each song's artist and title (from its tags, or else its file name) as the answer. New quiz..., then Music quiz, makes a whole quiz the same way, a round for each folder of songs. Songs are copied into Quiz Maker's own folder, so the quiz still plays if the originals move.
-
-VIDEO QUESTIONS
+## Video questions
 A clip can be a video too (.mp4, .m4v, .mov, .wmv, .avi, .mkv or .webm): press Choose sound or video..., or drag one onto the clip box, and set where it starts and how long it plays, the same as a song. Play shows it in the box. On quiz night the video fills the screen when its question comes up, then the question comes back when it ends (P plays it again). Good for name the film or TV show, what happens next, or a music video round.
 Video round... makes a whole round from a folder of videos, and New quiz..., then Video quiz, makes a whole quiz, a round for each folder of videos. The answers are the file names (Jaws (1975).mp4 gives Jaws (1975)). The question sheet shows a still from each video with (watch).
 For a Chromecast, use .mp4 (H.264) videos: the TV plays the video straight from this PC, and it can't play most .mkv, .avi, .mov or .wmv files. A video converter (such as HandBrake) turns them into .mp4.
 
-PICTURE QUESTIONS
+=== Pictures
+## Picture questions
 Choose picture... adds a picture to a question (.jpg, .png, .gif or .bmp). You can also drag a picture file onto the picture box, or copy a picture and press Paste picture. A round where every question has a picture is a picture round: its pictures are printed two to a row, each with its number and a line to write on. Pictures are copied into Quiz Maker's own folder, so moving or deleting the original later doesn't matter.
+## Picture rounds
 Picture round... makes a whole round from a folder of pictures: one question per picture, with the picture's file name as its answer (Beagle.jpg gives Beagle), all asking the same question (What is this? unless you change it). The order is mixed up unless you untick it. Check the answers afterwards: a file name like chestercathedral.jpg needs a tidy-up.
+## Picture quizzes
 New quiz..., then Picture quiz, makes a whole quiz the same way. Pick a folder: each folder of pictures inside it becomes a round, named after that folder, and pictures loose in the folder itself make a round called Pictures. The quiz is named after the folder unless you change it.
 
-WARNINGS
+=== Questions you've asked
+## Warnings
 A question in amber was asked before: twice in the same quiz, or in another quiz within the last 12 months of this one (by its date; the number of months is in Settings). Capitals, spaces and punctuation don't matter when comparing.
+## Question bank
+Question bank lists every question in all your quizzes. Search it by any words in the question, the answer, the quiz or the round.
+- Pick one or more (Ctrl or Shift + click) and press Add to round, or double-click one, to copy them into the round you picked.
+- Pick at random adds so many questions at random from the ones shown, leaving out any asked in the last 12 months.
+- "Hide this quiz's questions" and "Hide recently asked" narrow the list. Clear empties the search box.
+## Importing Word quizzes
+Import... reads quizzes you typed in Word (.docx, or .doc if Word is installed). Pick one or more files. It finds the title, rounds ("Round 2: Music", a heading, or a short line in bold), numbered questions (1. or 1) or Word's own numbering), pictures, and answers written as "Answer: ...", in the same line, or in a table (number, question, answer).
+When a quiz has its answers in another file, such as "Dog Breeds.docx" and "Dog Breeds (Answers).docx", the two are put together; it finds the answers file by itself when it's in the same folder. In an answers file the answer can come after the question, on the next line, or in bold or a different colour.
+Check the list it shows, untick any you don't want and press Import. Look through the questions afterwards: the Word file is only read, never changed, and any mistakes are easy to fix here. An imported quiz takes its date from the file, so the "asked before" warnings work.
 
-QUESTION BANK
-Question bank lists every question in all your quizzes. Search it by any words in the question, the answer, the quiz or the round. Pick one or more (Ctrl or Shift + click) and press Add to round, or double-click one, to copy them into the round you picked. Pick at random adds so many questions at random from the ones shown, leaving out any asked in the last 12 months. "Hide this quiz's questions" and "Hide recently asked" narrow the list. Clear empties the search box.
-
-4. WORD SHEETS
+=== Word sheets
+## 4. Word sheets
 Word sheets... makes the Word documents (.docx). Each quiz gets a folder of its own, named after the quiz, inside the folder you choose (Documents\Quizzes at first), so quizzes never mix. Pick which:
 - Questions: the questions, with a line under each to write the answer on (untick "Lines to write answers on" for a sheet to read from).
 - Answers: for the quizmaster, with each question and its answer (or only the answers), notes and round totals.
@@ -45,51 +57,99 @@ Word sheets... makes the Word documents (.docx). Each quiz gets a folder of its 
 - Score sheet: a table of teams and rounds, with the scores filled in where you've entered them.
 Each round can start on a new page. The paper (A4 or US Letter) and text size are up to you. Open in Word opens them all; nothing needs Word to make them, so you can also open them in LibreOffice or Google Docs.
 
-IMPORTING WORD QUIZZES
-Import... reads quizzes you typed in Word (.docx, or .doc if Word is installed). Pick one or more files. It finds the title, rounds ("Round 2: Music", a heading, or a short line in bold), numbered questions (1. or 1) or Word's own numbering), pictures, and answers written as "Answer: ...", in the same line, or in a table (number, question, answer). When a quiz has its answers in another file, such as "Dog Breeds.docx" and "Dog Breeds (Answers).docx", the two are put together; it finds the answers file by itself when it's in the same folder. In an answers file the answer can come after the question, on the next line, or in bold or a different colour. Check the list it shows, untick any you don't want and press Import. Look through the questions afterwards: the Word file is only read, never changed, and any mistakes are easy to fix here. An imported quiz takes its date from the file, so the "asked before" warnings work.
-
-5. QUIZ NIGHT
+=== Quiz night
+## 5. Quiz night
 Quiz night shows the quiz full screen on the TV or second screen: the title, each round, each question (with its picture), then the answers and the scores. Choose the screen, when to show the answers (after each round or all at the end), whether to show the scores, and an optional countdown for each question.
 - Next: Right arrow, Space, Page Down or a click. Back: Left arrow or Page Up. A presentation clicker works too.
 - S: enter the scores. B: blank the screen (press again to bring it back). Home: the start. Esc: finish.
 - With two screens, a control window on your own screen shows each question's answer and notes, the list of slides (click one to jump to it) and the buttons.
 - P: play the question's sound or video clip again (clips play by themselves when their question comes up, unless you untick that). B also stops a video.
-- Chromecast (or a TV with Chromecast built in): pick it under Show it on. Quiz Maker finds the ones on your network; if yours isn't listed, type its address (in the Google Home app: the device, Settings, Device information) and press Add. The TV shows the quiz and plays the sound and video clips, and you run it from the control window on this PC (the keys work there too). The first time, Windows may ask whether PowerShell may use the network: allow it on private networks, or the TV can't load the quiz. Finish (or Esc) puts the TV back to its usual screen.
-
-SCORES
+## Chromecast
+Chromecast (or a TV with Chromecast built in): pick it under Show it on. Quiz Maker finds the ones on your network; if yours isn't listed, type its address (in the Google Home app: the device, Settings, Device information) and press Add. The TV shows the quiz and plays the sound and video clips, and you run it from the control window on this PC (the keys work there too). The first time, Windows may ask whether PowerShell may use the network: allow it on private networks, or the TV can't load the quiz. Finish (or Esc) puts the TV back to its usual screen.
+## Scores
 Scores... (or S on quiz night) is a table of teams and rounds. Type each team's score for each round (halves are fine: 4.5). Add team adds one. Scores are saved with the quiz, shown on quiz night and filled in on the score sheet.
 
-YOUR QUIZZES
+=== More
+## Your quizzes
 Everything is saved as you go, in Quiz Maker's folder (see About). Copy makes a copy of the quiz you picked, for next time's quiz in the same shape. Delete quiz sends it to the Recycle Bin.
-
-LOOK
+## Look
 The Look button switches between Light, Dark and the same as Windows, from the next start.
 '@
 
 function Show-Help {
+    <# Help, one page per topic (buttons along the top). -Topic opens a page, such as More. #>
+    param([string]$Topic = 'Getting started', $Owner = $script:Window)
     $x = @'
 <Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Width="700" Height="640" ShowInTaskbar="False" WindowStartupLocation="CenterOwner"
-        FontFamily="Segoe UI" FontSize="13.5" Background="{Card}" Foreground="{Ink}">
+        Width="1100" Height="880" ShowInTaskbar="False" WindowStartupLocation="CenterOwner"
+        FontFamily="Segoe UI" FontSize="14.5" Background="{Card}" Foreground="{Ink}">
   <Window.Resources>
 STYLES
   </Window.Resources>
-  <DockPanel Margin="22,18,22,16">
+  <DockPanel Margin="24,18,24,16">
+    <WrapPanel x:Name="HelpTabs" DockPanel.Dock="Top" Margin="0,0,0,14"/>
     <Button x:Name="HelpClose" DockPanel.Dock="Bottom" Content="Close" HorizontalAlignment="Right" MinWidth="80" Margin="0,14,0,0" IsCancel="True" IsDefault="True"/>
-    <ScrollViewer VerticalScrollBarVisibility="Auto"><TextBlock x:Name="HelpText" TextWrapping="Wrap" LineHeight="21" Margin="0,0,10,0"/></ScrollViewer>
+    <Border BorderBrush="{Line}" BorderThickness="0,1,0,0" Padding="0,10,0,0">
+      <ScrollViewer x:Name="HelpScroll" VerticalScrollBarVisibility="Auto"><StackPanel x:Name="HelpHost" Margin="0,0,14,0" MaxWidth="880" HorizontalAlignment="Left"/></ScrollViewer>
+    </Border>
   </DockPanel>
 </Window>
 '@.Replace('STYLES', $script:Styles)
-    $w = New-XamlWindow $x $script:Window
+    $w = New-XamlWindow $x $Owner
     $w.Title = "$script:AppName Help"
-    # Headings in bold: the lines written in capitals.
-    $tb = $w.FindName('HelpText')
+    $pages = [ordered]@{}
+    $name = ''
     foreach ($line in ($script:HelpText -split "`r?`n")) {
-        if ($tb.Inlines.Count) { $tb.Inlines.Add((New-Object Windows.Documents.LineBreak)) }
-        $run = New-Object Windows.Documents.Run $line
-        if ($line -cmatch '^[0-9. ]*[A-Z][A-Z ]+$') { $run.FontWeight = 'SemiBold'; $run.Foreground = Get-Brush 'Accent' }
-        $tb.Inlines.Add($run)
+        if ($line -match '^=== (.+)$') { $name = $Matches[1]; $pages[$name] = New-Object System.Collections.Generic.List[string]; continue }
+        if ($name) { $pages[$name].Add($line) }
     }
+    $state = @{ Window = $w; Pages = $pages; Host = $w.FindName('HelpHost'); Scroll = $w.FindName('HelpScroll'); Tabs = $w.FindName('HelpTabs'); Buttons = @{} }
+    $state.Show = {
+        param($st, [string]$Page)
+        $hostPanel = $st.Host
+        $hostPanel.Children.Clear()
+        foreach ($k in $st.Buttons.Keys) {
+            $b = $st.Buttons[$k]
+            if ($k -eq $Page) { $b.Style = $st.Window.FindResource('Accent') } else { $b.ClearValue([Windows.FrameworkElement]::StyleProperty) }
+        }
+        $title = New-Object Windows.Controls.TextBlock
+        $title.Text = $Page; $title.FontSize = 22; $title.FontWeight = 'SemiBold'; $title.Margin = '0,0,0,4'
+        [void]$hostPanel.Children.Add($title)
+        foreach ($line in $st.Pages[$Page]) {
+            if (-not $line.Trim()) { continue }
+            $tb = New-Object Windows.Controls.TextBlock
+            $tb.TextWrapping = 'Wrap'; $tb.LineHeight = 22
+            if ($line -match '^## (.+)$') {
+                $tb.Text = $Matches[1]; $tb.FontWeight = 'SemiBold'; $tb.FontSize = 16; $tb.Foreground = Get-Brush 'Accent'; $tb.Margin = '0,16,0,6'
+                [void]$hostPanel.Children.Add($tb); continue
+            }
+            $mark = ''
+            if ($line -match '^(\d+)\. (.+)$') { $mark = "$($Matches[1])."; $line = $Matches[2] }
+            elseif ($line -match '^- (.+)$') { $mark = [string][char]0x2022; $line = $Matches[1] }
+            if ($mark) {
+                $row = New-Object Windows.Controls.DockPanel
+                $row.Margin = '6,2,0,4'
+                $m = New-Object Windows.Controls.TextBlock
+                $m.Text = $mark; $m.Width = 26; $m.Foreground = Get-Brush 'Accent'; $m.FontWeight = 'SemiBold'; $m.LineHeight = 22
+                [Windows.Controls.DockPanel]::SetDock($m, 'Left')
+                $tb.Text = $line
+                [void]$row.Children.Add($m); [void]$row.Children.Add($tb)
+                [void]$hostPanel.Children.Add($row); continue
+            }
+            $tb.Text = $line; $tb.Margin = '0,0,0,6'
+            [void]$hostPanel.Children.Add($tb)
+        }
+        $st.Scroll.ScrollToTop()
+    }
+    foreach ($p in $pages.Keys) {
+        $b = New-Object Windows.Controls.Button
+        $b.Content = $p; $b.Margin = '0,0,8,8'; $b.MinWidth = 90; $b.Tag = @{ St = $state; Page = $p }
+        $b.Add_Click({ & $this.Tag.St.Show $this.Tag.St $this.Tag.Page })
+        $state.Buttons[$p] = $b
+        [void]$state.Tabs.Children.Add($b)
+    }
+    if (-not $pages.Contains($Topic)) { $Topic = @($pages.Keys)[0] }
+    & $state.Show $state $Topic
     $w.FindName('HelpClose').Add_Click({ [Windows.Window]::GetWindow($this).Close() })
     [void]$w.ShowDialog()
 }
