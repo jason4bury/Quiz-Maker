@@ -74,6 +74,8 @@ Scores... (or S on quiz night) is a table of teams and rounds. Type each team's 
 Everything is saved as you go, in Quiz Maker's folder (see About). Copy makes a copy of the quiz you picked, for next time's quiz in the same shape. Delete quiz sends it to the Recycle Bin.
 ## Look
 The Look button switches between Light, Dark and the same as Windows, from the next start.
+## Opening Help
+Press F1 (or the Help button) to open this Help.
 '@
 
 function Show-Help {
@@ -230,7 +232,7 @@ STYLES
         <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
           <Button x:Name="BtnSettings" Content="Settings" Style="{StaticResource Small}"/>
           <Button x:Name="BtnLook" Style="{StaticResource Small}"/>
-          <Button x:Name="BtnHelp" Content="Help" Style="{StaticResource Small}"/>
+          <Button x:Name="BtnHelp" Content="Help" ToolTip="Help (F1)" Style="{StaticResource Small}"/>
           <Button x:Name="BtnAbout" Content="About" Style="{StaticResource Small}" Margin="0"/>
         </StackPanel>
         <TextBlock x:Name="TxtStatus" VerticalAlignment="Center" TextWrapping="Wrap" Foreground="{Soft}" Margin="0,0,16,0"/>
